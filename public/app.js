@@ -11,6 +11,13 @@ const serviceIcons = {
   cleaning:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.7 4.6L18 9l-4.3 1.4L12 15l-1.7-4.6L6 9l4.3-1.4L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5 16l.7 1.8L7.5 18.5l-1.8.7L5 21l-.7-1.8L2.5 18.5l1.8-.7L5 16Z"/></svg>',
   handyman:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 3-3 4 4-3 3"/><path d="m13 8 3 3-8.5 8.5a2.1 2.1 0 0 1-3-3L13 8Z"/><path d="M5 5l4 4"/></svg>'
 };
+const serviceCopy = {
+  plumbing:'Leaks, blocked drains, taps, toilets and pipe repairs.',
+  hvac:'Heating and cooling faults, servicing and thermostat problems.',
+  electrical:'Fault finding, lighting, sockets and breaker problems.',
+  cleaning:'Regular home cleaning and one-off deep cleans.',
+  handyman:'Small repairs, fittings, mounting and odd jobs around the house.'
+};
 const fallbackIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/><path d="M10 20v-6h4v6"/></svg>';
 let token = sessionStorage.getItem('fixflow-token') || '';
 // First-paint seed matching the static cards in index.html, so the booking
@@ -76,16 +83,16 @@ function renderServices() {
       <span class="selected-tag">Selected</span>
       <div class="service-icon">${serviceIcons[s.id] || fallbackIcon}</div>
       <h3>${esc(s.label)}</h3>
-      <p>Qualified dispatch, tracked work and a clear invoice after completion.</p>
+      <p>${esc(serviceCopy[s.id] || 'Home repair and maintenance work.')}</p>
       <div class="service-meta"><div class="price">${money(s.startingPrice)}<span>starting estimate</span></div><span class="sla">${esc(s.slaHours)}h SLA</span></div>
-      <a class="btn btn-light btn-small" href="#book" data-service="${esc(s.id)}">Book ${esc(s.label)} <span aria-hidden="true">→</span></a>
+      <a class="btn btn-light btn-small" href="#book" data-service="${esc(s.id)}">Book ${esc(s.label.toLowerCase())}</a>
     </article>`).join('');
   $('#serviceSelect').innerHTML = services.map(s => `<option value="${esc(s.id)}">${esc(s.label)} · from ${money(s.startingPrice)}</option>`).join('');
   if (services.some(s => s.id === current)) $('#serviceSelect').value = current;
   $$('[data-service]').forEach(a => a.addEventListener('click', () => {
     $('#serviceSelect').value = a.dataset.service;
     updateBookingSummary();
-    toast(`${a.textContent.replace('→', '').trim()} selected. Complete the form to confirm.`);
+    toast(`${a.textContent.trim()} selected. Complete the form to confirm.`);
   }));
   updateBookingSummary();
 }

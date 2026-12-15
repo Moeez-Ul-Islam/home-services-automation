@@ -4,17 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Book trusted home services and manage every job from request to invoice with FixFlow.">
-<meta name="theme-color" content="#087f6b">
+<meta name="theme-color" content="#164e63">
 <title>FixFlow Home Services</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <!-- Bump ?v= on app.css/app.js/engine.js when they change: assets are
        served with immutable cache headers for fast repeat loads. -->
-<link rel="stylesheet" href="/app.css?v=3">
+<link rel="stylesheet" href="/app.css?v=4">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="ambient ambient-one" aria-hidden="true"></div>
-<div class="ambient ambient-two" aria-hidden="true"></div>
 
 <header class="topbar" id="topbar">
   <a class="brand" href="#top" aria-label="FixFlow home">
@@ -35,31 +33,25 @@
 <main id="main">
   <section class="hero" id="top">
     <div class="hero-copy reveal">
-      <p class="status-pill"><span></span> Booking system operational</p>
-      <p class="eyebrow">Fast booking · Clear pricing · No duplicate jobs</p>
-      <h1>Home repairs, handled from first call to final invoice.</h1>
-      <p class="lead">Tell us what needs fixing. FixFlow validates the request, assigns the right technician, tracks the work and generates the invoice only after completion.</p>
+      <p class="eyebrow">Plumbing, HVAC, electrical, cleaning and handyman</p>
+      <h1>Book a technician for work around your home.</h1>
+      <p class="lead">Choose a service, tell us what is wrong and pick a time. We will confirm the technician and the starting price on this page.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary btn-large" href="#book">Book a service <span aria-hidden="true">→</span></a>
-        <a class="btn btn-light btn-large" href="#services">Explore services</a>
+        <a class="btn btn-primary btn-large" href="#book">Book a service</a>
+        <a class="btn btn-light btn-large" href="#services">See services and prices</a>
       </div>
       <ul class="trust" aria-label="Service assurances">
         <li><span>✓</span> Duplicate-safe booking</li>
         <li><span>✓</span> Server-side estimates</li>
         <li><span>✓</span> Human invoice approval</li>
       </ul>
-      <div class="hero-metrics" aria-label="Workflow highlights">
-        <div><strong>4</strong><span>tracked stages</span></div>
-        <div><strong>1</strong><span>job per request</span></div>
-        <div><strong>100%</strong><span>auditable actions</span></div>
-      </div>
     </div>
 
     <div class="hero-visual reveal" aria-label="Booking workflow preview">
       <div class="hero-card">
         <div class="mini-head">
-          <div><span class="mini-label">Live workflow</span><strong>Request to invoice</strong></div>
-          <span class="live-dot">Operational</span>
+          <div><span class="mini-label">What happens next</span><strong>From booking to invoice</strong></div>
+          
         </div>
         <div class="progress-track" aria-hidden="true"><span></span></div>
         <ol class="flow">
@@ -73,34 +65,32 @@
           <p><strong>Safe to retry</strong><span>A repeated request returns the original job instead of creating a duplicate.</span></p>
         </div>
       </div>
-      <div class="floating-card floating-estimate" aria-hidden="true"><span>Starting estimate</span><strong>Calculated by server</strong></div>
-      <div class="floating-card floating-approval" aria-hidden="true"><span>Large invoice</span><strong>Human approval</strong></div>
     </div>
   </section>
 
   <section id="services" class="section services-section">
     <div class="section-head reveal">
-      <div><p class="eyebrow">Services</p><h2>Choose the job.<br>We handle the rest.</h2></div>
-      <p>Starting prices include the callout and first hour before tax and parts. Select a service to prefill your booking.</p>
+      <div><p class="eyebrow">Services</p><h2>Services and starting prices</h2></div>
+      <p>Each starting price covers the callout and first hour. Parts and tax are added to the final invoice.</p>
     </div>
     <!-- First-paint seed so services show instantly without waiting for the
          API cold start. app.js refreshes these from /api/public/services in
          the background; keep prices in sync with engine.js CATALOG (a test
          enforces this). -->
     <div id="serviceGrid" class="service-grid" aria-live="polite">
-      <article class="service-card" data-service-card="plumbing"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6l-3 3-2.5-.5-.5-2.5 3-3Z"/></svg></div><h3>Plumbing</h3><p>Qualified dispatch, tracked work and a clear invoice after completion.</p><div class="service-meta"><div class="price">$182.70<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="plumbing">Book Plumbing <span aria-hidden="true">→</span></a></article>
-      <article class="service-card" data-service-card="hvac"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4 6l16 12M20 6 4 18M12 2l-2 3m2-3 2 3M12 22l-2-3m2 3 2-3M4 6l3.6.4M4 6l.4 3.6M20 18l-3.6-.4m3.6.4-.4-3.6M20 6l-3.6.4M20 6l-.4 3.6M4 18l3.6-.4M4 18l.4-3.6"/></svg></div><h3>HVAC</h3><p>Qualified dispatch, tracked work and a clear invoice after completion.</p><div class="service-meta"><div class="price">$208.95<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="hvac">Book HVAC <span aria-hidden="true">→</span></a></article>
-      <article class="service-card" data-service-card="electrical"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg></div><h3>Electrical</h3><p>Qualified dispatch, tracked work and a clear invoice after completion.</p><div class="service-meta"><div class="price">$199.50<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="electrical">Book Electrical <span aria-hidden="true">→</span></a></article>
-      <article class="service-card" data-service-card="cleaning"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.7 4.6L18 9l-4.3 1.4L12 15l-1.7-4.6L6 9l4.3-1.4L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5 16l.7 1.8L7.5 18.5l-1.8.7L5 21l-.7-1.8L2.5 18.5l1.8-.7L5 16Z"/></svg></div><h3>Cleaning</h3><p>Qualified dispatch, tracked work and a clear invoice after completion.</p><div class="service-meta"><div class="price">$98.70<span>starting estimate</span></div><span class="sla">72h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="cleaning">Book Cleaning <span aria-hidden="true">→</span></a></article>
-      <article class="service-card" data-service-card="handyman"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 3-3 4 4-3 3"/><path d="m13 8 3 3-8.5 8.5a2.1 2.1 0 0 1-3-3L13 8Z"/><path d="M5 5l4 4"/></svg></div><h3>Handyman</h3><p>Qualified dispatch, tracked work and a clear invoice after completion.</p><div class="service-meta"><div class="price">$130.20<span>starting estimate</span></div><span class="sla">72h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="handyman">Book Handyman <span aria-hidden="true">→</span></a></article>
+      <article class="service-card" data-service-card="plumbing"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6l-3 3-2.5-.5-.5-2.5 3-3Z"/></svg></div><h3>Plumbing</h3><p>Leaks, blocked drains, taps, toilets and pipe repairs.</p><div class="service-meta"><div class="price">$182.70<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="plumbing">Book plumbing</a></article>
+      <article class="service-card" data-service-card="hvac"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4 6l16 12M20 6 4 18M12 2l-2 3m2-3 2 3M12 22l-2-3m2 3 2-3M4 6l3.6.4M4 6l.4 3.6M20 18l-3.6-.4m3.6.4-.4-3.6M20 6l-3.6.4M20 6l-.4 3.6M4 18l3.6-.4M4 18l.4-3.6"/></svg></div><h3>HVAC</h3><p>Heating and cooling faults, servicing and thermostat problems.</p><div class="service-meta"><div class="price">$208.95<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="hvac">Book HVAC</a></article>
+      <article class="service-card" data-service-card="electrical"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg></div><h3>Electrical</h3><p>Fault finding, lighting, sockets and breaker problems.</p><div class="service-meta"><div class="price">$199.50<span>starting estimate</span></div><span class="sla">24h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="electrical">Book electrical</a></article>
+      <article class="service-card" data-service-card="cleaning"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.7 4.6L18 9l-4.3 1.4L12 15l-1.7-4.6L6 9l4.3-1.4L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5 16l.7 1.8L7.5 18.5l-1.8.7L5 21l-.7-1.8L2.5 18.5l1.8-.7L5 16Z"/></svg></div><h3>Cleaning</h3><p>Regular home cleaning and one-off deep cleans.</p><div class="service-meta"><div class="price">$98.70<span>starting estimate</span></div><span class="sla">72h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="cleaning">Book cleaning</a></article>
+      <article class="service-card" data-service-card="handyman"><span class="selected-tag">Selected</span><div class="service-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 3-3 4 4-3 3"/><path d="m13 8 3 3-8.5 8.5a2.1 2.1 0 0 1-3-3L13 8Z"/><path d="M5 5l4 4"/></svg></div><h3>Handyman</h3><p>Small repairs, fittings, mounting and odd jobs around the house.</p><div class="service-meta"><div class="price">$130.20<span>starting estimate</span></div><span class="sla">72h SLA</span></div><a class="btn btn-light btn-small" href="#book" data-service="handyman">Book handyman</a></article>
     </div>
   </section>
 
   <section id="how" class="section process-section">
     <div class="section-head centered reveal">
       <p class="eyebrow">How it works</p>
-      <h2>One clear path from problem to paid.</h2>
-      <p>No lost requests. No surprise duplicate. No invoice before the work is complete.</p>
+      <h2>How booking works</h2>
+      <p>Four steps, from your first message to the final bill.</p>
     </div>
     <div class="process-grid">
       <article class="process-card reveal"><span>01</span><h3>Describe the problem</h3><p>Share the service, address and preferred time in one short form.</p></article>
@@ -112,10 +102,10 @@
 
   <section id="reliability" class="section split">
     <div class="split-copy reveal">
-      <p class="eyebrow eyebrow-light">Built for reliability</p>
-      <h2>Safe to retry.<br>Hard to duplicate.</h2>
+      <p class="eyebrow eyebrow-light">For the office team</p>
+      <h2>Built to avoid double bookings</h2>
       <p>Every booking carries an idempotency key. If a customer double-clicks, refreshes or retries after a timeout, FixFlow returns the original job instead of creating another one.</p>
-      <a class="btn btn-white" href="#book">Try the booking flow <span aria-hidden="true">→</span></a>
+      <a class="btn btn-white" href="#book">Book a service</a>
     </div>
     <div class="feature-grid">
       <article class="reveal"><span class="feature-icon">◎</span><h3>Smart dispatch</h3><p>Technicians are matched by skill, service zone, current workload and rating.</p></article>
@@ -141,7 +131,7 @@
     <form id="bookingForm" class="card form reveal" novalidate>
       <div class="form-head">
         <div><span class="form-kicker">New request</span><h3>Book your visit</h3></div>
-        <span class="secure-pill">● Duplicate protected</span>
+        <span class="secure-pill">One booking per request</span>
       </div>
       <div class="form-grid">
         <label>Full name<input name="customer" autocomplete="name" required minlength="2" maxlength="120" placeholder="Jane Smith"></label>
@@ -162,7 +152,7 @@
         <strong id="bookingSummary">Choose a service to see your booking summary.</strong>
       </div>
       <p id="bookingError" class="error" role="alert"></p>
-      <button id="bookingSubmit" class="btn btn-primary btn-block btn-large" type="submit"><span>Request technician</span><span aria-hidden="true">→</span></button>
+      <button id="bookingSubmit" class="btn btn-primary btn-block btn-large" type="submit"><span>Request technician</span></button>
       <p class="form-footnote">Submitting twice will not create two jobs. The same request safely returns the original booking.</p>
       <div id="bookingSuccess" class="success" hidden></div>
     </form>
@@ -192,7 +182,7 @@
   <nav aria-label="Footer navigation"><a href="#services">Services</a><a href="#how">How it works</a><a href="#book">Book</a></nav>
 </footer>
 
-<a class="mobile-book" href="#book">Book a service <span aria-hidden="true">→</span></a>
+<a class="mobile-book" href="#book">Book a service</a>
 
 <dialog id="loginDialog" class="dialog">
   <form id="loginForm" method="dialog" class="form dialog-form">
@@ -209,7 +199,7 @@
 
 <dialog id="jobDialog" class="dialog wide-dialog"><div id="jobDetail"></div></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="/engine.js?v=3" defer></script>
-<script src="/app.js?v=3" defer></script>
+<script src="/engine.js?v=4" defer></script>
+<script src="/app.js?v=4" defer></script>
 </body>
 </html>
