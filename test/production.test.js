@@ -88,9 +88,13 @@ test('full lifecycle: dispatch, complete, invoice, pay, review queued', async ()
     { token: adminToken, body: { laborHours: 1.5, parts: [{ name: 'Trap kit', qty: 1, unitPrice: 30 }] } });
   assert.strictEqual(inv.status, 200); assert.ok(inv.json.invoice.number.startsWith('INV-'));
   const retry = await req('POST', `/api/jobs/${id}/complete-invoice`,
-    { token: adminToken, body: { laborHours: 9 } });
+    { token: adminToken, body: { laborHours: 1.5, parts: [{ name: 'Trap kit', qty: 1, unitPrice: 30 }] } });
   assert.strictEqual(retry.json.duplicate, true);
   assert.strictEqual(retry.json.invoice.number, inv.json.invoice.number);
+  // A retry with DIFFERENT work details is a conflict, never silently ignored.
+  const conflict = await req('POST', `/api/jobs/${id}/complete-invoice`,
+    { token: adminToken, body: { laborHours: 9 } });
+  assert.strictEqual(conflict.status, 409);
   const paid = await req('POST', `/api/jobs/${id}/mark-paid`, { token: adminToken, body: {} });
   assert.strictEqual(paid.json.job.status, 'PAID');
 });
@@ -132,8 +136,11 @@ test('outbox retries to DLQ and replay delivers', async () => {
   }
   assert.ok(service.stats().dlq >= 1);
   senderDown = false;
-  const replay = await req('POST', '/api/outbox/replay-dlq', { token: adminToken, body: {} });
+  // Replay is capped per call (no provider storm); repeat for the next slice.
+  let replay = await req('POST', '/api/outbox/replay-dlq', { token: adminToken, body: {} });
   assert.ok(replay.json.replayed >= 1);
+  for (let i = 0; i < 2 && replay.json.remainingDlq > 0; i++)
+    replay = await req('POST', '/api/outbox/replay-dlq', { token: adminToken, body: {} });
   await service.flushOutbox(50);
   assert.strictEqual(service.stats().dlq, 0);
 });

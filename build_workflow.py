@@ -100,6 +100,11 @@ if (store.openIndex[openKey]) {
   store.jobs[storeKey] = { payloadHash, job };
   return [{ json: { conflict:false, duplicate:true, statusCode:200, job } }];
 }
+// Backpressure: a saturated notification queue refuses NEW leads with 503
+// (duplicates above still return) instead of growing static data forever.
+if (store.queue.length >= 500)
+  return [{ json: { conflict:false, duplicate:false, statusCode:503,
+    error:'Notification queue saturated. Retry later.' } }];
 // Assign: skill match, same zone first, least loaded, then rating.
 const TECHS = [
   {id:'tech-ali',name:'Ali Raza',skills:['plumbing','handyman'],zone:'north',activeJobs:1,rating:4.9},
@@ -226,7 +231,7 @@ nodes = [
   node("Respond 409", "n8n-nodes-base.respondToWebhook", 1, [1100,220],
        {"respondWith":"json","responseBody":"={{ JSON.stringify({error:$json.error}) }}","options":{"responseCode":409}}),
   node("Respond Job", "n8n-nodes-base.respondToWebhook", 1, [1320,0],
-       {"respondWith":"json","responseBody":"={{ JSON.stringify({duplicate:$json.duplicate,job:$json.job}) }}","options":{"responseCode":"={{ $json.statusCode || 200 }}"}}),
+       {"respondWith":"json","responseBody":"={{ JSON.stringify({duplicate:$json.duplicate,job:$json.job,error:$json.error}) }}","options":{"responseCode":"={{ $json.statusCode || 200 }}"}}),
   node("Completion Webhook", "n8n-nodes-base.webhook", 2, [0,420],
        {"httpMethod":"POST","path":"home-services-complete","responseMode":"responseNode","options":{}}),
   node("Complete And Invoice", "n8n-nodes-base.code", 2, [220,420], code(COMPLETE)),

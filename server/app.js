@@ -34,17 +34,43 @@ function createApp({ db, cfg, service, log }) {
     log('info', 'admin_bootstrapped', { email: cfg.adminEmail });
   }
 
+  /* Token-bucket rate limiter. A fixed window lets a client fire the full
+     limit at the end of one window and again at the start of the next
+     (2x burst in milliseconds); tokens refill smoothly instead. Every 429
+     carries Retry-After so well-behaved clients back off instead of
+     retrying blindly into a thundering herd. Bucket memory is bounded by
+     evicting the oldest buckets, never by clearing all of them (a clear
+     would reset every limit at once, exactly what a flood wants). */
   const buckets = new Map();
-  function rateLimit(key, limit, windowMs) {
+  const MAX_BUCKETS = 10000;
+  function rateCheck(key, limit, windowMs, consume) {
     const now = Date.now();
-    const b = buckets.get(key) || { count: 0, reset: now + windowMs };
-    if (now > b.reset) { b.count = 0; b.reset = now + windowMs; }
-    b.count++; buckets.set(key, b);
-    if (buckets.size > 10000) { // bound memory under IP-spoof floods
-      for (const [k, v] of buckets) if (now > v.reset) buckets.delete(k);
-      if (buckets.size > 20000) buckets.clear();
-    }
-    return b.count <= limit;
+    let b = buckets.get(key);
+    if (!b) {
+      if (buckets.size >= MAX_BUCKETS) {
+        for (const [k, v] of buckets) if (now - v.last > windowMs) buckets.delete(k);
+        while (buckets.size >= MAX_BUCKETS) buckets.delete(buckets.keys().next().value);
+      }
+      b = { tokens: limit, last: now };
+      buckets.set(key, b);
+    } else { buckets.delete(key); buckets.set(key, b); } // LRU touch
+    b.tokens = Math.min(limit, b.tokens + (now - b.last) * limit / windowMs);
+    b.last = now;
+    const allowed = b.tokens >= 1;
+    if (allowed && consume !== false) b.tokens -= 1;
+    return { allowed, limit, remaining: Math.max(0, Math.floor(b.tokens)),
+      retryAfterMs: allowed ? 0 : Math.ceil((1 - b.tokens) * windowMs / limit) };
+  }
+  function tooMany(message, info) {
+    const e = err(429, message);
+    e.retryAfterSec = Math.max(1, Math.ceil(info.retryAfterMs / 1000));
+    e.rateLimit = { limit: info.limit, remaining: 0, resetSec: e.retryAfterSec };
+    return e;
+  }
+  function rateLimit(key, limit, windowMs, message) {
+    const info = rateCheck(key, limit, windowMs, true);
+    if (!info.allowed) throw tooMany(message || 'Too many requests.', info);
+    return info;
   }
 
   function sendJson(res, status, obj) {
@@ -85,6 +111,7 @@ function createApp({ db, cfg, service, log }) {
       throw err(403, 'Technicians can only access their own jobs.');
   }
 
+  let inFlight = 0;
   const server = http.createServer(async (req, res) => {
     const requestId = crypto.randomUUID();
     res.setHeader('X-Request-Id', requestId);
@@ -103,10 +130,28 @@ function createApp({ db, cfg, service, log }) {
 
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
-    const ip = cfg.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress
-                              : req.socket.remoteAddress;
+    // Only trust X-Forwarded-For behind a known proxy, and only if it looks
+    // like an IP: an arbitrary header value would let a client mint unlimited
+    // fresh rate-limit buckets (and unbounded bucket keys).
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const ip = (cfg.trustProxy && /^[0-9a-fA-F:.]{2,64}$/.test(xff) && /[.:]/.test(xff))
+      ? xff.replace(/^::ffff:/, '') : String(req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    let counted = false;
+    res.on('close', () => { if (counted) { counted = false; inFlight--; } });
     try {
-      if (!rateLimit('ip:' + ip, 300, 60000)) throw err(429, 'Too many requests.');
+      // Health/readiness get their own generous buckets: a load balancer
+      // must never be 429'd into killing a healthy instance.
+      if (p === '/health') rateLimit('health:' + ip, 600, 60000);
+      else if (p === '/ready') rateLimit('ready:' + ip, 120, 60000);
+      else {
+        // Concurrency cap: rate limits bound requests per minute, not how
+        // many slow requests can pile up at once.
+        if (inFlight >= (cfg.maxConcurrentRequests || 100)) {
+          const e = err(503, 'Server busy. Retry shortly.'); e.retryAfterSec = 1; throw e;
+        }
+        inFlight++; counted = true;
+        rateLimit('ip:' + ip, 300, 60000);
+      }
 
       if (req.method === 'GET' && p === '/health')
         return sendJson(res, 200, { ok: true, deliveryMode: cfg.deliveryMode });
@@ -124,16 +169,46 @@ function createApp({ db, cfg, service, log }) {
       }
 
       if (req.method === 'POST' && p === '/api/leads') {
-        if (!rateLimit('leads:' + ip, 60, 60000)) throw err(429, 'Too many lead submissions.');
-        if (!safeEqual(req.headers['x-api-key'], cfg.webhookApiKey)) throw err(401, 'Invalid API key.');
+        if (!safeEqual(req.headers['x-api-key'], cfg.webhookApiKey)) {
+          rateLimit('leads-auth:' + ip, 30, 60000, 'Too many lead submissions.');
+          throw err(401, 'Invalid API key.');
+        }
         const body = await readBody(req);
+        let replay = null;
+        try { replay = service.peekLead(body, req.headers['idempotency-key'], 'webhook'); }
+        catch (e) {
+          // Invalid/conflicting submissions still burn creation budget, so
+          // junk floods hit 429 instead of free validation work forever.
+          rateLimit('leads:' + ip, 60, 60000, 'Too many lead submissions.');
+          throw e;
+        }
+        if (replay) {
+          // Idempotent retry: cheap, and exactly what clients must do after
+          // a timeout. Separate generous bucket, no creation budget burned.
+          rateLimit('leads-replay:' + ip, 300, 60000, 'Too many lead submissions.');
+          rateLimit('leads-replay:global', 1200, 60000, 'Too many lead submissions.');
+          return sendJson(res, replay.statusCode, replay);
+        }
+        rateLimit('leads:' + ip, 60, 60000, 'Too many lead submissions.');
+        rateLimit('leads:global', 600, 60000, 'Too many lead submissions.');
+        const contact = String((body && body.email) || '').trim().toLowerCase().slice(0, 254)
+          + '|' + String((body && body.phone) || '').replace(/\D/g, '').slice(0, 15);
+        rateLimit('leads-contact:' + contact, 20, 60000, 'Too many lead submissions for this contact.');
         const result = service.submitLead(body, req.headers['idempotency-key'], 'webhook');
         return sendJson(res, result.statusCode, result);
       }
 
       if (req.method === 'POST' && p === '/api/auth/login') {
-        if (!rateLimit('login:' + ip, 10, 60000)) throw err(429, 'Too many login attempts.');
         const body = await readBodyObject(req);
+        // Per-IP and per-account buckets: distributed IPs must not turn into
+        // unlimited password guessing against one account.
+        const loginEmail = String(body.email || '').trim().toLowerCase().slice(0, 254);
+        const byIp = rateCheck('login:' + ip, 10, 60000, false);
+        const byEmail = rateCheck('login-email:' + loginEmail, 20, 60000, false);
+        if (!byIp.allowed) throw tooMany('Too many login attempts.', byIp);
+        if (!byEmail.allowed) throw tooMany('Too many login attempts.', byEmail);
+        rateCheck('login:' + ip, 10, 60000, true);
+        rateCheck('login-email:' + loginEmail, 20, 60000, true);
         const pw = typeof body.password === 'string' ? body.password : '';
         if (pw.length > 128) throw err(422, 'Password is too long.');
         const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(body.email || '').toLowerCase().slice(0, 254));
@@ -213,11 +288,14 @@ function createApp({ db, cfg, service, log }) {
       }
       if (req.method === 'POST' && p === '/api/outbox/flush') {
         requireRole(user, ['admin', 'dispatcher']);
+        rateLimit('flush:' + user.email, 12, 60000, 'Too many outbox flushes.');
         return sendJson(res, 200, { results: await service.flushOutbox(cfg.batchSize) });
       }
       if (req.method === 'POST' && p === '/api/outbox/replay-dlq') {
         requireRole(user, ['admin', 'dispatcher']);
-        return sendJson(res, 200, { replayed: service.replayDlq(user.email) });
+        rateLimit('replay:' + user.email, 3, 60000, 'Too many DLQ replays.');
+        const replayed = service.replayDlq(user.email, cfg.batchSize);
+        return sendJson(res, 200, { replayed, remainingDlq: service.stats().dlq });
       }
       if (req.method === 'GET' && p === '/api/stats') {
         requireRole(user, ['admin', 'dispatcher', 'viewer']);
@@ -230,9 +308,21 @@ function createApp({ db, cfg, service, log }) {
       }
       throw err(404, 'Not found.');
     } catch (e) {
+      // A locked database under write contention is transient backpressure,
+      // not a 500: tell the client when to retry.
+      if (/SQLITE_BUSY|database is locked/i.test(e.message || '')) {
+        e = err(503, 'Database busy. Retry shortly.'); e.retryAfterSec = 2;
+      }
       const status = typeof e.code === 'number' ? e.code : 500;
-      if (status >= 500) log('error', 'request_failed', { requestId, path: p, error: e.message });
-      return sendJson(res, status, { error: status >= 500 ? 'Internal server error.' : e.message,
+      if (e.retryAfterSec) res.setHeader('Retry-After', String(e.retryAfterSec));
+      if (e.rateLimit) {
+        res.setHeader('X-RateLimit-Limit', String(e.rateLimit.limit));
+        res.setHeader('X-RateLimit-Remaining', String(e.rateLimit.remaining));
+        res.setHeader('X-RateLimit-Reset', String(e.rateLimit.resetSec));
+      }
+      if (status >= 500 && status !== 503) log('error', 'request_failed', { requestId, path: p, error: e.message });
+      return sendJson(res, status, { error: status >= 500 && status !== 503 ? 'Internal server error.' : e.message,
+        ...(e.retryAfterSec ? { retryAfterSec: e.retryAfterSec } : {}),
         ...(e.errors ? { errors: e.errors } : {}), requestId });
     }
   });

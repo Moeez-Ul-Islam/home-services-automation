@@ -24,6 +24,9 @@ function loadConfig(env) {
     requireRealDelivery: env.REQUIRE_REAL_DELIVERY === 'true',
     trustProxy: env.TRUST_PROXY === 'true',
     maxOpenJobsPerTech: Number(env.MAX_OPEN_JOBS_PER_TECH || 10),
+    providerConcurrency: Number(env.PROVIDER_CONCURRENCY || 3),
+    maxQueuedNotifications: Number(env.MAX_QUEUED_NOTIFICATIONS || 10000),
+    maxConcurrentRequests: Number(env.MAX_CONCURRENT_REQUESTS || 100),
   };
   const problems = [];
   if (prod) {
@@ -42,6 +45,9 @@ function loadConfig(env) {
   if (!(Number.isInteger(cfg.maxRetries) && cfg.maxRetries >= 1 && cfg.maxRetries <= 10)) problems.push('MAX_RETRIES must be an integer 1-10.');
   if (!(cfg.workerIntervalMs >= 1000 && cfg.workerIntervalMs <= 3600000)) problems.push('WORKER_INTERVAL_MS must be 1000-3600000.');
   if (!(Number.isInteger(cfg.maxOpenJobsPerTech) && cfg.maxOpenJobsPerTech >= 1 && cfg.maxOpenJobsPerTech <= 1000)) problems.push('MAX_OPEN_JOBS_PER_TECH must be an integer 1-1000.');
+  if (!(Number.isInteger(cfg.providerConcurrency) && cfg.providerConcurrency >= 1 && cfg.providerConcurrency <= 20)) problems.push('PROVIDER_CONCURRENCY must be an integer 1-20.');
+  if (!(Number.isInteger(cfg.maxQueuedNotifications) && cfg.maxQueuedNotifications >= 10 && cfg.maxQueuedNotifications <= 1000000)) problems.push('MAX_QUEUED_NOTIFICATIONS must be an integer 10-1000000.');
+  if (!(Number.isInteger(cfg.maxConcurrentRequests) && cfg.maxConcurrentRequests >= 1 && cfg.maxConcurrentRequests <= 10000)) problems.push('MAX_CONCURRENT_REQUESTS must be an integer 1-10000.');
   if (!(cfg.port >= 1 && cfg.port <= 65535)) problems.push('PORT must be 1-65535.');
   if (problems.length) {
     const e = new Error('Invalid configuration:\n- ' + problems.join('\n- '));

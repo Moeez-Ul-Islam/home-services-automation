@@ -13,8 +13,16 @@ function main() {
   const db = openDb(cfg.dbPath);
   const service = new Service(db, cfg, makeSender(cfg, log));
   const server = createApp({ db, cfg, service, log });
+  // Never stack flushes: if one batch is still delivering (slow provider),
+  // skip this tick instead of piling concurrent flushes onto the provider.
+  // Row claiming already prevents double-send; this prevents request churn.
+  let flushing = false;
   const worker = setInterval(() => {
-    service.flushOutbox(cfg.batchSize).catch(e => log('error', 'outbox_flush_failed', { error: e.message }));
+    if (flushing) return;
+    flushing = true;
+    service.flushOutbox(cfg.batchSize)
+      .catch(e => log('error', 'outbox_flush_failed', { error: e.message }))
+      .finally(() => { flushing = false; });
   }, cfg.workerIntervalMs);
   worker.unref();
   server.listen(cfg.port, cfg.host, () =>

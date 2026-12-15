@@ -8,7 +8,7 @@
         "responseMode": "responseNode",
         "options": {}
       },
-      "id": "64286488-0980-4e02-9f1d-93342c2e5635",
+      "id": "f560f359-fdb9-4869-9bb8-8e1379befff2",
       "name": "Lead Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -21,7 +21,7 @@
       "parameters": {
         "jsCode": "\n// 1) Validate lead. Reject bad data early with 422. Never trust client prices.\n// Strict types: objects/arrays in string fields are rejected, never coerced.\n// Service is normalized (trim/lowercase) and checked with hasOwnProperty so\n// 'constructor'/'__proto__' cannot pass as a service via Object.prototype.\nconst raw = $input.first().json;\nconst body = (raw && typeof raw.body === 'object' && raw.body) ? raw.body : raw;\nconst headers = (raw && raw.headers) || {};\nconst key = headers['idempotency-key'] || (body && body.idempotencyKey) || '';\nconst CATALOG = { plumbing:{callout:79,hourly:95}, hvac:{callout:89,hourly:110},\n  electrical:{callout:85,hourly:105}, cleaning:{callout:49,hourly:45}, handyman:{callout:59,hourly:65} };\nconst errors = [];\nif (!body || typeof body !== 'object' || Array.isArray(body)) errors.push('lead must be an object');\nconst lead = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};\nif (typeof key !== 'string' || key.trim().length < 8 || key.length > 128)\n  errors.push('Idempotency-Key required (8-128 chars)');\nconst reqStr = (f, max) => { if (typeof lead[f] !== 'string' || !lead[f].trim() || lead[f].length > max)\n  errors.push(f + ' required (string, max ' + max + ' chars)'); };\nreqStr('customer', 200); reqStr('address', 500); reqStr('description', 2000);\nif (typeof lead.customer === 'string' && /[\\u0000-\\u001f\\u007f]/.test(lead.customer))\n  errors.push('customer must be a single line without control characters');\nconst email = typeof lead.email === 'string' ? lead.email.trim() : '';\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) errors.push('valid email required');\nconst phone = typeof lead.phone === 'string'\n  ? lead.phone.trim().replace(/(?:ext\\.?|x)\\s*\\d{1,6}$/i, '').trim() : '';\nconst digits = phone.replace(/\\D/g, '');\nif (!/^\\+?[\\d\\s().-]+$/.test(phone) || digits.length < 10 || digits.length > 15)\n  errors.push('valid phone required (10-15 digits)');\nconst service = typeof lead.service === 'string' ? lead.service.trim().toLowerCase() : '';\nif (lead.service != null && typeof lead.service !== 'string') errors.push('service must be a string');\nelse if (service && !Object.prototype.hasOwnProperty.call(CATALOG, service)) errors.push('unknown service');\nif (lead.zone != null && typeof lead.zone !== 'string') errors.push('zone must be a string');\nif (lead.preferredWindow != null && typeof lead.preferredWindow !== 'string')\n  errors.push('preferredWindow must be a string');\nconst clean = { ...lead, service: service || undefined,\n  zone: typeof lead.zone === 'string' ? lead.zone.trim().toLowerCase() || 'central' : 'central' };\nreturn [{ json: { valid: errors.length === 0, errors, idempotencyKey: key, lead: clean } }];\n"
       },
-      "id": "98b95173-1f8d-47a4-b88a-57643c4ac597",
+      "id": "7046670f-0619-4716-91a4-79b195fd756e",
       "name": "Validate Lead",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -48,7 +48,7 @@
           ]
         }
       },
-      "id": "90a6da57-9f3d-4240-af36-8f0cf28b4373",
+      "id": "0c8eb4ba-825b-46b1-9c67-28d547d455ff",
       "name": "Valid?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
@@ -65,7 +65,7 @@
           "responseCode": 422
         }
       },
-      "id": "c394a8ae-db98-4e6f-ac09-24d1212c209b",
+      "id": "6d96f021-955d-4875-a86c-ebe43a08cc6e",
       "name": "Reject 422",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
@@ -78,7 +78,7 @@
       "parameters": {
         "jsCode": "\n// 2) Classify service + urgency + lead score + SLA.\n// Production: an LLM node fills this slot; this deterministic code stays\n// as validator/fallback so a bad model output can never break dispatch.\nconst { lead, idempotencyKey } = $input.first().json;\nconst text = ((lead.service || '') + ' ' + (lead.description || '')).toLowerCase();\nlet service = typeof lead.service === 'string' ? lead.service.trim().toLowerCase() : '';\nif (!['plumbing','hvac','electrical','cleaning','handyman'].includes(service)) service = '';\nif (!service) {\n  if (/plumb|pipe|drain|leak|toilet/.test(text)) service = 'plumbing';\n  else if (/hvac|air condition|furnace|heat|cooling/.test(text)) service = 'hvac';\n  else if (/electric|power|wiring|breaker|spark/.test(text)) service = 'electrical';\n  else if (/clean/.test(text)) service = 'cleaning';\n  else service = 'handyman';\n}\nconst emergency = ['burst','flooding','gas leak','no heat','no power','sparking','sewage','emergency']\n  .some(w => text.includes(w));\nconst high = ['leak','not working','broken','blocked','urgent','today'].some(w => text.includes(w));\nconst urgency = emergency ? 'emergency' : high ? 'high' : 'normal';\nconst score = Math.min(100, 40 + (emergency ? 35 : high ? 20 : 0) + (lead.address ? 10 : 0) + (lead.preferredWindow ? 10 : 0));\nconst slaHours = emergency ? 2 : high ? 8 : 24;\nreturn [{ json: { lead, idempotencyKey, service, urgency, score, slaHours } }];\n"
       },
-      "id": "c7a9b9dd-dbfd-4b79-ae28-eb78bb7f4430",
+      "id": "77c13c19-278d-4048-8a4d-895dcc25def4",
       "name": "Classify Urgency Score SLA",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -89,9 +89,9 @@
     },
     {
       "parameters": {
-        "jsCode": "\n// 3) Idempotency + natural dedupe + technician assignment.\n// Same key+payload -> existing job. Same key, other payload -> 409.\n// Same phone+address+service already open -> existing job (resent form).\n// Demo store = workflow static data. Production: Postgres, UNIQUE\n// idempotency_key, queue claimed with SELECT ... FOR UPDATE SKIP LOCKED.\nconst store = $getWorkflowStaticData('global');\nstore.jobs = store.jobs || {}; store.openIndex = store.openIndex || {}; store.queue = store.queue || [];\nconst { lead, idempotencyKey, service, urgency, score, slaHours } = $input.first().json;\nfunction hash(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}\n  return ('0000000'+h.toString(16)).slice(-8);}\nconst normText = v => String(v || '').trim().replace(/\\s+/g, ' ').toLowerCase();\nconst normAddr = v => normText(v).replace(/[.,#]/g, '').replace(/\\s+/g, ' ').trim();\nconst canonical = JSON.stringify({ customer:normText(lead.customer),\n  email:String(lead.email).trim().toLowerCase(), phone:String(lead.phone).replace(/[^\\d+]/g,''),\n  address:normAddr(lead.address), service, description:normText(lead.description),\n  zone:normText(lead.zone) || 'central', preferredWindow:normText(lead.preferredWindow) });\nconst payloadHash = hash(canonical);\n// Prefix every store key: a raw key of '__proto__' or 'constructor' would\n// otherwise collide with Object.prototype instead of being a plain record.\nconst storeKey = 'k:' + idempotencyKey;\nconst existing = store.jobs[storeKey];\nif (existing && existing.payloadHash !== payloadHash)\n  return [{ json: { conflict:true, duplicate:false, statusCode:409, error:'Idempotency-Key reused with different payload' } }];\nif (existing) return [{ json: { conflict:false, duplicate:true, statusCode:200, job: existing.job } }];\nconst openKey = [String(lead.phone).replace(/[^\\d+]/g,''), normAddr(lead.address), service].join('|');\nif (store.openIndex[openKey]) {\n  const job = store.jobs[store.openIndex[openKey]].job;\n  store.jobs[storeKey] = { payloadHash, job };\n  return [{ json: { conflict:false, duplicate:true, statusCode:200, job } }];\n}\n// Assign: skill match, same zone first, least loaded, then rating.\nconst TECHS = [\n  {id:'tech-ali',name:'Ali Raza',skills:['plumbing','handyman'],zone:'north',activeJobs:1,rating:4.9},\n  {id:'tech-sara',name:'Sara Khan',skills:['hvac','electrical'],zone:'central',activeJobs:0,rating:4.8},\n  {id:'tech-omar',name:'Omar Farooq',skills:['electrical','handyman'],zone:'south',activeJobs:2,rating:4.7},\n  {id:'tech-mia',name:'Mia Chen',skills:['cleaning','handyman'],zone:'central',activeJobs:0,rating:5.0},\n  {id:'tech-john',name:'John Miller',skills:['plumbing','hvac'],zone:'north',activeJobs:3,rating:4.6}];\nconst zone = lead.zone || 'central';\nconst tech = TECHS.filter(t => t.skills.includes(service)).sort((a,b) =>\n  ((a.zone===zone?0:1)-(b.zone===zone?0:1)) || (a.activeJobs-b.activeJobs) || (b.rating-a.rating))[0] || null;\nconst CATALOG = { plumbing:{callout:79,hourly:95}, hvac:{callout:89,hourly:110},\n  electrical:{callout:85,hourly:105}, cleaning:{callout:49,hourly:45}, handyman:{callout:59,hourly:65} };\nconst c = CATALOG[service];\nconst estimate = Math.round((c.callout + c.hourly) * 1.05 * 100) / 100;\nconst job = { id:'JOB-' + hash(idempotencyKey).toUpperCase(), idempotencyKey,\n  customer:lead.customer, email:lead.email, phone:lead.phone, address:lead.address, zone,\n  service, urgency, score, slaHours, preferredWindow: lead.preferredWindow || 'Next available',\n  technician: tech ? {id:tech.id,name:tech.name} : null, estimate, status:'SCHEDULED',\n  history:['NEW','QUALIFIED','SCHEDULED'], createdAt:new Date().toISOString() };\nstore.jobs[storeKey] = { payloadHash, job };\nstore.openIndex[openKey] = storeKey;\nstore.queue.push({ kind:'confirmation', jobId:job.id, to:job.email,\n  text:`Hi ${job.customer}, your ${service} job ${job.id} is scheduled (${job.preferredWindow}). Technician: ${tech?tech.name:'to be confirmed'}.` });\nreturn [{ json: { conflict:false, duplicate:false, statusCode:202, job } }];\n"
+        "jsCode": "\n// 3) Idempotency + natural dedupe + technician assignment.\n// Same key+payload -> existing job. Same key, other payload -> 409.\n// Same phone+address+service already open -> existing job (resent form).\n// Demo store = workflow static data. Production: Postgres, UNIQUE\n// idempotency_key, queue claimed with SELECT ... FOR UPDATE SKIP LOCKED.\nconst store = $getWorkflowStaticData('global');\nstore.jobs = store.jobs || {}; store.openIndex = store.openIndex || {}; store.queue = store.queue || [];\nconst { lead, idempotencyKey, service, urgency, score, slaHours } = $input.first().json;\nfunction hash(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}\n  return ('0000000'+h.toString(16)).slice(-8);}\nconst normText = v => String(v || '').trim().replace(/\\s+/g, ' ').toLowerCase();\nconst normAddr = v => normText(v).replace(/[.,#]/g, '').replace(/\\s+/g, ' ').trim();\nconst canonical = JSON.stringify({ customer:normText(lead.customer),\n  email:String(lead.email).trim().toLowerCase(), phone:String(lead.phone).replace(/[^\\d+]/g,''),\n  address:normAddr(lead.address), service, description:normText(lead.description),\n  zone:normText(lead.zone) || 'central', preferredWindow:normText(lead.preferredWindow) });\nconst payloadHash = hash(canonical);\n// Prefix every store key: a raw key of '__proto__' or 'constructor' would\n// otherwise collide with Object.prototype instead of being a plain record.\nconst storeKey = 'k:' + idempotencyKey;\nconst existing = store.jobs[storeKey];\nif (existing && existing.payloadHash !== payloadHash)\n  return [{ json: { conflict:true, duplicate:false, statusCode:409, error:'Idempotency-Key reused with different payload' } }];\nif (existing) return [{ json: { conflict:false, duplicate:true, statusCode:200, job: existing.job } }];\nconst openKey = [String(lead.phone).replace(/[^\\d+]/g,''), normAddr(lead.address), service].join('|');\nif (store.openIndex[openKey]) {\n  const job = store.jobs[store.openIndex[openKey]].job;\n  store.jobs[storeKey] = { payloadHash, job };\n  return [{ json: { conflict:false, duplicate:true, statusCode:200, job } }];\n}\n// Backpressure: a saturated notification queue refuses NEW leads with 503\n// (duplicates above still return) instead of growing static data forever.\nif (store.queue.length >= 500)\n  return [{ json: { conflict:false, duplicate:false, statusCode:503,\n    error:'Notification queue saturated. Retry later.' } }];\n// Assign: skill match, same zone first, least loaded, then rating.\nconst TECHS = [\n  {id:'tech-ali',name:'Ali Raza',skills:['plumbing','handyman'],zone:'north',activeJobs:1,rating:4.9},\n  {id:'tech-sara',name:'Sara Khan',skills:['hvac','electrical'],zone:'central',activeJobs:0,rating:4.8},\n  {id:'tech-omar',name:'Omar Farooq',skills:['electrical','handyman'],zone:'south',activeJobs:2,rating:4.7},\n  {id:'tech-mia',name:'Mia Chen',skills:['cleaning','handyman'],zone:'central',activeJobs:0,rating:5.0},\n  {id:'tech-john',name:'John Miller',skills:['plumbing','hvac'],zone:'north',activeJobs:3,rating:4.6}];\nconst zone = lead.zone || 'central';\nconst tech = TECHS.filter(t => t.skills.includes(service)).sort((a,b) =>\n  ((a.zone===zone?0:1)-(b.zone===zone?0:1)) || (a.activeJobs-b.activeJobs) || (b.rating-a.rating))[0] || null;\nconst CATALOG = { plumbing:{callout:79,hourly:95}, hvac:{callout:89,hourly:110},\n  electrical:{callout:85,hourly:105}, cleaning:{callout:49,hourly:45}, handyman:{callout:59,hourly:65} };\nconst c = CATALOG[service];\nconst estimate = Math.round((c.callout + c.hourly) * 1.05 * 100) / 100;\nconst job = { id:'JOB-' + hash(idempotencyKey).toUpperCase(), idempotencyKey,\n  customer:lead.customer, email:lead.email, phone:lead.phone, address:lead.address, zone,\n  service, urgency, score, slaHours, preferredWindow: lead.preferredWindow || 'Next available',\n  technician: tech ? {id:tech.id,name:tech.name} : null, estimate, status:'SCHEDULED',\n  history:['NEW','QUALIFIED','SCHEDULED'], createdAt:new Date().toISOString() };\nstore.jobs[storeKey] = { payloadHash, job };\nstore.openIndex[openKey] = storeKey;\nstore.queue.push({ kind:'confirmation', jobId:job.id, to:job.email,\n  text:`Hi ${job.customer}, your ${service} job ${job.id} is scheduled (${job.preferredWindow}). Technician: ${tech?tech.name:'to be confirmed'}.` });\nreturn [{ json: { conflict:false, duplicate:false, statusCode:202, job } }];\n"
       },
-      "id": "bcce5e81-bdb7-40fc-8fac-a7b0b27c2df7",
+      "id": "b0adb224-60c8-45a1-958e-0ecd7cd8f1c0",
       "name": "Dedupe Assign Schedule",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -118,7 +118,7 @@
           ]
         }
       },
-      "id": "544814a0-260d-4210-bad4-2cda89321e83",
+      "id": "9ace30d5-1e0c-4030-b24c-2135c5caacaa",
       "name": "Conflict?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
@@ -135,7 +135,7 @@
           "responseCode": 409
         }
       },
-      "id": "df6e96a4-fe8a-42ec-b9db-0f4b3e25a742",
+      "id": "612b6597-e510-42ce-bb7f-0e94966f9e53",
       "name": "Respond 409",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
@@ -147,12 +147,12 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({duplicate:$json.duplicate,job:$json.job}) }}",
+        "responseBody": "={{ JSON.stringify({duplicate:$json.duplicate,job:$json.job,error:$json.error}) }}",
         "options": {
           "responseCode": "={{ $json.statusCode || 200 }}"
         }
       },
-      "id": "3cf6f7b6-b4bb-4dbe-8874-863d358b48a3",
+      "id": "0397c35a-7787-4a2a-b3a3-7c51d746656a",
       "name": "Respond Job",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
@@ -168,7 +168,7 @@
         "responseMode": "responseNode",
         "options": {}
       },
-      "id": "93f560f0-639d-4157-95e0-c9500f4c5061",
+      "id": "218f655d-eee5-4422-b9d2-494619512c9a",
       "name": "Completion Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -181,7 +181,7 @@
       "parameters": {
         "jsCode": "\n// 4) Completion webhook: invoice ONLY on an explicit COMPLETED status,\n// totals recomputed server-side from catalog. Retry-safe: existing invoice\n// is returned. Total >= $500 or discount > 15% -> human approval.\n// Invalid numbers (NaN/Infinity/negative/huge) are 422, never a NaN total\n// that slips past the approval gate. Enable Header Auth on this webhook in\n// n8n before exposing it: anyone who can call it can invoice a job.\nconst store = $getWorkflowStaticData('global');\nstore.jobs = store.jobs || {}; store.queue = store.queue || [];\nconst raw = $input.first().json;\nconst body = (raw && typeof raw.body === 'object' && raw.body) ? raw.body : raw;\nif (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.jobId !== 'string')\n  return [{ json: { error:'jobId required', statusCode:422 } }];\nconst rec = Object.values(store.jobs).find(r => r && r.job && r.job.id === body.jobId);\nif (!rec) return [{ json: { error:'job not found', statusCode:404 } }];\nconst job = rec.job;\nif (job.invoice) return [{ json: { duplicate:true, job, invoice: job.invoice } }];\nif (body.status !== 'COMPLETED')\n  return [{ json: { error:'invoice blocked until job COMPLETED', statusCode:409 } }];\nconst laborHours = body.laborHours != null ? Number(body.laborHours) : 1;\nconst discountPct = body.discountPct != null ? Number(body.discountPct) : 0;\nif (!Number.isFinite(laborHours) || laborHours < 0 || laborHours > 100)\n  return [{ json: { error:'laborHours must be 0-100', statusCode:422 } }];\nif (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50)\n  return [{ json: { error:'discountPct must be 0-50', statusCode:422 } }];\nif (body.parts != null && !Array.isArray(body.parts))\n  return [{ json: { error:'parts must be an array', statusCode:422 } }];\nconst partsIn = body.parts || [];\nif (partsIn.length > 100) return [{ json: { error:'parts limited to 100 items', statusCode:422 } }];\nfor (let i = 0; i < partsIn.length; i++) {\n  const part = partsIn[i];\n  if (!part || typeof part !== 'object' || typeof part.name !== 'string' || !part.name.trim()\n      || !Number.isFinite(Number(part.qty)) || Number(part.qty) <= 0 || Number(part.qty) > 10000\n      || !Number.isFinite(Number(part.unitPrice)) || Number(part.unitPrice) < 0 || Number(part.unitPrice) > 1e6)\n    return [{ json: { error:'parts[' + i + '] is invalid', statusCode:422 } }];\n}\nconst CATALOG = { plumbing:{callout:79,hourly:95}, hvac:{callout:89,hourly:110},\n  electrical:{callout:85,hourly:105}, cleaning:{callout:49,hourly:45}, handyman:{callout:59,hourly:65} };\nif (!Object.prototype.hasOwnProperty.call(CATALOG, job.service))\n  return [{ json: { error:'unknown service on job', statusCode:422 } }];\nconst c = CATALOG[job.service];\nconst r2 = n => Math.round(n*100)/100;\nconst labor = r2(laborHours * c.hourly);\nconst parts = r2(partsIn.reduce((sum,p) => sum + Number(p.qty) * Number(p.unitPrice), 0));\nconst subtotal = r2(c.callout + labor + parts);\nconst discount = r2(subtotal * discountPct / 100);\nconst tax = r2((subtotal - discount) * 0.05);\nconst total = r2(subtotal - discount + tax);\nif (!Number.isFinite(total) || total < 0)\n  return [{ json: { error:'invoice total is not a valid amount', statusCode:422 } }];\nfunction hash(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}\n  return ('0000000'+h.toString(16)).slice(-8);}\nconst needsApproval = total >= 500 || discountPct > 15;\njob.invoice = { number:'INV-' + hash(job.idempotencyKey).toUpperCase(), jobId:job.id,\n  totals:{callout:c.callout,labor,parts,subtotal,discount,tax,total},\n  status: needsApproval ? 'PENDING_APPROVAL' : 'SENT' };\njob.status = 'INVOICED';\nif (!needsApproval) store.queue.push({ kind:'invoice', jobId:job.id, to:job.email,\n  text:`Invoice ${job.invoice.number} for ${job.id}: $${total.toFixed(2)}` });\nreturn [{ json: { duplicate:false, needsApproval, job, invoice: job.invoice } }];\n"
       },
-      "id": "ecfa6297-31ef-4269-bb44-afc1cf1d8ebf",
+      "id": "a2eb8a00-bf0d-43b6-bd4f-35e414f5583c",
       "name": "Complete And Invoice",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -208,7 +208,7 @@
           ]
         }
       },
-      "id": "fe439086-2459-4d67-b55c-f8d523fad724",
+      "id": "22ef2406-980c-4e65-be3d-1c66ee110839",
       "name": "Needs Approval?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
@@ -221,7 +221,7 @@
       "parameters": {
         "jsCode": "// High-value invoice held here. Manager approves in dashboard/CRM,\n// then approval webhook queues the invoice notification.\nreturn [{ json: { heldForApproval:true, invoice:$input.first().json.invoice } }];"
       },
-      "id": "addacc0e-d4f0-4171-9184-f2fc90f78717",
+      "id": "ebaa06f5-434a-4d0a-97ad-ee880c2911d3",
       "name": "Human Approval Gate",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -238,7 +238,7 @@
           "responseCode": "={{ $json.statusCode || 200 }}"
         }
       },
-      "id": "19f2b5e3-ba20-4589-9a67-9737dd8d8d89",
+      "id": "d15e3670-28b6-462e-87a5-d8de89dbdf50",
       "name": "Respond Invoice",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
@@ -258,7 +258,7 @@
           ]
         }
       },
-      "id": "d01d4b2c-7b44-4813-b464-12dcb5b02b84",
+      "id": "82b43ed6-1db4-44c1-a35a-d42ba2c6f59f",
       "name": "Schedule Trigger 1m",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -271,7 +271,7 @@
       "parameters": {
         "jsCode": "\n// 5) Batching: flush notifications in batches of 5. Schedule trigger calls\n// this every minute so partial batches never wait. Per-item delivery below\n// means one bad address never blocks the batch.\nconst store = $getWorkflowStaticData('global');\nstore.queue = store.queue || [];\nconst batch = store.queue.splice(0, 5);\nif (!batch.length) return [{ json: { empty:true, message:'No notifications queued' } }];\nreturn batch.map(n => ({ json: n }));\n"
       },
-      "id": "bae781af-9ee0-4310-a96e-c30f920ae4fd",
+      "id": "f0fabb47-d74e-4c74-9597-70af89a414d8",
       "name": "Flush Notification Batch",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -284,7 +284,7 @@
       "parameters": {
         "jsCode": "// Simulated provider. Production: replace with HTTP Request / email /\n// SMS node, KEEP retry settings (3 tries, backoff) on that node.\nconst n = $input.first().json;\nif (n.empty) return [{ json: n }];\nreturn [{ json: { ...n, delivered:true, deliveredAt:new Date().toISOString() } }];"
       },
-      "id": "2bf82016-980e-471f-bee6-7a1bbc0dc2d1",
+      "id": "4b6d5e72-6fb8-4c7f-b850-851d9a4040e2",
       "name": "Deliver Notification",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -301,7 +301,7 @@
       "parameters": {
         "jsCode": "\n// 6) Dead letter queue: park failed notification with error + time.\n// Nothing is silently lost. Replay after the provider recovers.\nconst store = $getWorkflowStaticData('global');\nstore.dlq = store.dlq || [];\nconst item = $input.first().json;\nstore.dlq.push({ ...item, failedAt: new Date().toISOString() });\nreturn [{ json: { parkedInDlq:true, dlqSize: store.dlq.length, item } }];\n"
       },
-      "id": "a18fc35a-4fed-4daf-8125-a5ad9da4a32e",
+      "id": "7f028bdf-5a07-4ad7-a495-13aede22ccd3",
       "name": "Dead Letter Queue",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -314,7 +314,7 @@
       "parameters": {
         "jsCode": "// Every delivery outcome is auditable. Production: insert into\n// Postgres audit table / append to CRM timeline.\nconst n = $input.first().json;\nreturn [{ json: { audited:true, kind:n.kind, jobId:n.jobId, delivered:!!n.delivered } }];"
       },
-      "id": "6404e5b6-78ae-43b6-af26-329c014ac51e",
+      "id": "909de90c-5e54-40e6-bd49-b3d31774a380",
       "name": "Audit Log",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
