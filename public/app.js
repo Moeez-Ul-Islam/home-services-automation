@@ -1,14 +1,27 @@
 'use strict';
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = v => '$' + Number(v || 0).toFixed(2);
-const icons = {plumbing:'🔧',hvac:'❄️',electrical:'⚡',cleaning:'✨',handyman:'🛠️'};
+const titleCase = v => String(v || '').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+const serviceIcons = {
+  plumbing:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6l-3 3-2.5-.5-.5-2.5 3-3Z"/></svg>',
+  hvac:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4 6l16 12M20 6 4 18M12 2l-2 3m2-3 2 3M12 22l-2-3m2 3 2-3M4 6l3.6.4M4 6l.4 3.6M20 18l-3.6-.4m3.6.4-.4-3.6M20 6l-3.6.4M20 6l-.4 3.6M4 18l3.6-.4M4 18l.4-3.6"/></svg>',
+  electrical:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>',
+  cleaning:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.7 4.6L18 9l-4.3 1.4L12 15l-1.7-4.6L6 9l4.3-1.4L12 3Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5 16l.7 1.8L7.5 18.5l-1.8.7L5 21l-.7-1.8L2.5 18.5l1.8-.7L5 16Z"/></svg>',
+  handyman:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 3-3 4 4-3 3"/><path d="m13 8 3 3-8.5 8.5a2.1 2.1 0 0 1-3-3L13 8Z"/><path d="M5 5l4 4"/></svg>'
+};
+const fallbackIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/><path d="M10 20v-6h4v6"/></svg>';
 let token = sessionStorage.getItem('fixflow-token') || '';
-let user = null, jobs = [], bookingKey = crypto.randomUUID();
+let user = null, jobs = [], services = [], bookingKey = crypto.randomUUID(), toastTimer;
 
-function toast(message) {
-  const el = $('#toast'); el.textContent = message; el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3600);
+function toast(message, isError = false) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.toggle('error-toast', isError);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3800);
 }
 async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: {
@@ -20,60 +33,139 @@ async function api(path, options = {}) {
   if (!res.ok) throw new Error(data.error || 'Request failed. Please try again.');
   return data;
 }
+function setLoading(button, loading, label) {
+  if (!button) return;
+  if (loading) {
+    button.dataset.originalLabel = button.innerHTML;
+    button.disabled = true;
+    button.classList.add('is-loading');
+    button.innerHTML = `<span>${esc(label)}</span>`;
+  } else {
+    button.disabled = false;
+    button.classList.remove('is-loading');
+    if (button.dataset.originalLabel) button.innerHTML = button.dataset.originalLabel;
+  }
+}
+function updateBookingSummary() {
+  const select = $('#serviceSelect');
+  const service = services.find(s => s.id === select.value);
+  const zone = $('#zoneSelect').selectedOptions[0]?.textContent || 'Central';
+  const windowText = $('#windowSelect').value;
+  $('#bookingSummary').textContent = service
+    ? `${service.label} in ${zone} · ${windowText} · from ${money(service.startingPrice)}`
+    : 'Choose a service to see your booking summary.';
+  $$('[data-service-card]').forEach(card => {
+    const selected = card.dataset.serviceCard === select.value;
+    card.classList.toggle('selected', selected);
+    card.setAttribute('aria-current', selected ? 'true' : 'false');
+  });
+}
 async function loadServices() {
   try {
-    const {services} = await api('/api/public/services');
-    $('#serviceGrid').innerHTML = services.map(s => `<article class="service-card">
-      <div class="service-icon">${icons[s.id] || '🏠'}</div><h3>${esc(s.label)}</h3>
+    const data = await api('/api/public/services');
+    services = data.services || [];
+    $('#serviceGrid').innerHTML = services.map(s => `<article class="service-card" data-service-card="${esc(s.id)}">
+      <span class="selected-tag">Selected</span>
+      <div class="service-icon">${serviceIcons[s.id] || fallbackIcon}</div>
+      <h3>${esc(s.label)}</h3>
       <p>Qualified dispatch, tracked work and a clear invoice after completion.</p>
-      <div class="price">${money(s.startingPrice)} <span>starting estimate</span></div>
-      <p>${esc(s.slaHours)} hour standard SLA</p><a class="btn btn-light btn-small" href="#book" data-service="${esc(s.id)}">Book ${esc(s.label)}</a></article>`).join('');
-    $('#serviceSelect').innerHTML = services.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('');
-    document.querySelectorAll('[data-service]').forEach(a => a.addEventListener('click', () => { $('#serviceSelect').value = a.dataset.service; }));
-  } catch (e) { $('#serviceGrid').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+      <div class="service-meta"><div class="price">${money(s.startingPrice)}<span>starting estimate</span></div><span class="sla">${esc(s.slaHours)}h SLA</span></div>
+      <a class="btn btn-light btn-small" href="#book" data-service="${esc(s.id)}">Book ${esc(s.label)} <span aria-hidden="true">→</span></a>
+    </article>`).join('');
+    $('#serviceSelect').innerHTML = services.map(s => `<option value="${esc(s.id)}">${esc(s.label)} · from ${money(s.startingPrice)}</option>`).join('');
+    $$('[data-service]').forEach(a => a.addEventListener('click', () => {
+      $('#serviceSelect').value = a.dataset.service;
+      updateBookingSummary();
+      toast(`${a.textContent.replace('→', '').trim()} selected. Complete the form to confirm.`);
+    }));
+    updateBookingSummary();
+  } catch (e) {
+    $('#serviceGrid').innerHTML = `<div class="empty"><strong>Services could not load.</strong>${esc(e.message)}<br><button class="btn btn-light btn-small" type="button" onclick="location.reload()">Try again</button></div>`;
+  }
 }
+$('#serviceSelect').addEventListener('change', updateBookingSummary);
+$('#zoneSelect').addEventListener('change', updateBookingSummary);
+$('#windowSelect').addEventListener('change', updateBookingSummary);
+$('#descriptionInput').addEventListener('input', event => {
+  $('#descriptionCount').textContent = `${event.target.value.length} / 1000`;
+});
+
 $('#bookingForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget, btn = $('#bookingSubmit'), error = $('#bookingError'), success = $('#bookingSuccess');
   error.textContent = ''; success.hidden = true;
-  if (!form.reportValidity()) return;
-  btn.disabled = true; btn.textContent = 'Scheduling...';
+  if (!form.reportValidity()) {
+    error.textContent = 'Please complete the highlighted fields and describe the problem in at least 10 characters.';
+    return;
+  }
+  setLoading(btn, true, 'Scheduling your technician...');
   try {
     const body = Object.fromEntries(new FormData(form).entries());
     const data = await api('/api/public/leads', {method:'POST', headers:{'Idempotency-Key':bookingKey}, body:JSON.stringify(body)});
     const job = data.job;
     success.innerHTML = `<strong>${data.duplicate ? 'This request is already scheduled.' : 'Your technician request is scheduled.'}</strong>
-      Job ${esc(job.id)} · ${esc(job.service)} · ${esc(job.status)}<br>
-      Technician: ${esc(job.technician?.name || 'To be confirmed')}<br>
-      Starting estimate: ${money(job.estimate?.total)}`;
-    success.hidden = false; bookingKey = crypto.randomUUID(); form.reset(); loadServices();
+      <span>${data.duplicate ? 'We found the original booking, so no duplicate job was created.' : 'Your job is now in the operations queue.'}</span>
+      <div class="success-grid">
+        <div><span>Job ID</span>${esc(job.id)}</div>
+        <div><span>Status</span>${esc(titleCase(job.status))}</div>
+        <div><span>Technician</span>${esc(job.technician?.name || 'To be confirmed')}</div>
+        <div><span>Starting estimate</span>${money(job.estimate?.total)}</div>
+      </div>
+      <button class="btn btn-light btn-small" type="button" id="copyJobBtn">Copy job ID</button>`;
+    success.hidden = false;
+    $('#copyJobBtn').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(job.id); toast('Job ID copied.'); }
+      catch (_) { toast('Copy is not available in this browser.', true); }
+    });
+    bookingKey = crypto.randomUUID();
+    form.reset();
+    $('#descriptionCount').textContent = '0 / 1000';
+    updateBookingSummary();
+    success.scrollIntoView({behavior:'smooth', block:'nearest'});
+    toast(data.duplicate ? 'Original booking returned. No duplicate created.' : 'Booking scheduled successfully.');
     if (user) refreshDashboard();
-  } catch (e) { error.textContent = e.message; }
-  finally { btn.disabled = false; btn.textContent = 'Request technician'; }
+  } catch (e) {
+    error.textContent = e.message;
+    toast(e.message, true);
+  } finally { setLoading(btn, false); }
 });
+
 $('#staffBtn').addEventListener('click', () => user ? $('#dashboard').scrollIntoView({behavior:'smooth'}) : $('#loginDialog').showModal());
 $('#loginForm').addEventListener('submit', async event => {
   event.preventDefault();
-  const btn = $('#loginSubmit'); btn.disabled = true; $('#loginError').textContent = '';
+  const btn = $('#loginSubmit');
+  $('#loginError').textContent = '';
+  setLoading(btn, true, 'Logging in...');
   try {
     const body = Object.fromEntries(new FormData(event.currentTarget).entries());
     const data = await api('/api/auth/login', {method:'POST', body:JSON.stringify(body)});
     token = data.token; user = data.user; sessionStorage.setItem('fixflow-token', token);
-    $('#loginDialog').close(); await refreshDashboard();
-    $('#dashboard').hidden = false; $('#dashboard').scrollIntoView({behavior:'smooth'});
+    $('#loginDialog').close();
+    $('#dashboard').hidden = false;
+    await refreshDashboard();
+    $('#dashboard').scrollIntoView({behavior:'smooth'});
     toast('Logged in as ' + user.email);
   } catch (e) { $('#loginError').textContent = e.message; }
-  finally { btn.disabled = false; }
+  finally { setLoading(btn, false); }
 });
 async function restoreSession() {
   if (!token) return;
-  try { user = await api('/api/me'); $('#dashboard').hidden = false; await refreshDashboard(); }
-  catch (_) { token = ''; user = null; sessionStorage.removeItem('fixflow-token'); }
+  try {
+    user = await api('/api/me');
+    $('#dashboard').hidden = false;
+    $('#staffBtn').textContent = 'Dashboard';
+    await refreshDashboard();
+  } catch (_) {
+    token = ''; user = null; sessionStorage.removeItem('fixflow-token');
+  }
 }
 async function refreshDashboard() {
   if (!user) return;
-  $('#userLine').textContent = `${user.email} · ${user.role}`;
+  $('#staffBtn').textContent = 'Dashboard';
+  $('#userLine').textContent = `${user.email} · ${titleCase(user.role)}`;
   $('#dashError').textContent = '';
+  const refreshBtn = $('#refreshBtn');
+  setLoading(refreshBtn, true, 'Refreshing...');
   try {
     const [stats, jobData] = await Promise.all([
       user.role === 'technician' ? Promise.resolve(null) : api('/api/stats'),
@@ -87,76 +179,143 @@ async function refreshDashboard() {
       .map(([label,value]) => `<div class="stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('');
     renderJobs();
   } catch (e) { $('#dashError').textContent = e.message; }
+  finally { setLoading(refreshBtn, false); }
 }
 function nextAction(job) {
   return {SCHEDULED:['DISPATCHED','Dispatch'],DISPATCHED:['IN_PROGRESS','Start work'],IN_PROGRESS:['COMPLETED','Complete job']}[job.status];
 }
+function statusClass(status) {
+  return 'status-' + String(status || '').toLowerCase().replaceAll('_', '-');
+}
 function renderJobs() {
   const q = $('#searchInput').value.trim().toLowerCase(), status = $('#statusFilter').value;
   const filtered = jobs.filter(j => (!status || j.status === status) &&
-    (!q || [j.id,j.customer,j.service,j.status,j.technician?.name].join(' ').toLowerCase().includes(q)));
+    (!q || [j.id,j.customer,j.service,j.status,j.technician?.name,j.address].join(' ').toLowerCase().includes(q)));
   $('#jobs').innerHTML = filtered.length ? filtered.map(job => {
     const next = nextAction(job);
-    return `<article class="job"><div><span class="badge ${job.urgency==='emergency'?'urgent':''}">${esc(job.status)}</span>
-      <h3>${esc(job.customer)} · ${esc(job.service)}</h3><p>${esc(job.description)}</p><p>${esc(job.id)} · ${esc(job.address)}</p></div>
-      <div><p><strong>Technician:</strong> ${esc(job.technician?.name || 'Unassigned')}</p>
-      <p><strong>Estimate:</strong> ${money(job.estimate?.total)}</p>
-      <p><strong>Invoice:</strong> ${job.invoice ? esc(job.invoice.number)+' · '+money(job.invoice.totals?.total)+' · '+esc(job.invoice.status) : 'Not generated'}</p></div>
-      <div class="job-actions"><button class="btn btn-light btn-small" data-detail="${esc(job.id)}">Details</button>
-      ${next ? `<button class="btn btn-primary btn-small" data-advance="${esc(job.id)}" data-to="${next[0]}">${next[1]}</button>` : ''}
-      ${job.status==='COMPLETED' ? `<button class="btn btn-primary btn-small" data-invoice="${esc(job.id)}">Generate invoice</button>` : ''}
-      ${job.invoice?.status==='PENDING_APPROVAL' && user.role!=='technician' ? `<button class="btn btn-primary btn-small" data-approve="${esc(job.id)}">Approve invoice</button>` : ''}
-      ${job.status==='INVOICED' && job.invoice?.status==='SENT' && user.role!=='technician' ? `<button class="btn btn-primary btn-small" data-paid="${esc(job.id)}">Mark paid</button>` : ''}</div></article>`;
-  }).join('') : '<div class="empty">No jobs match this view.</div>';
+    return `<article class="job">
+      <div>
+        <span class="badge ${statusClass(job.status)} ${job.urgency==='emergency'?'urgent':''}">${esc(titleCase(job.status))}${job.urgency==='emergency' ? ' · Emergency' : ''}</span>
+        <h3>${esc(job.customer)} · ${esc(titleCase(job.service))}</h3>
+        <p>${esc(job.description)}</p>
+        <p class="job-id">${esc(job.id)} · ${esc(job.address)}</p>
+      </div>
+      <div class="job-meta">
+        <p><strong>Technician</strong><span>${esc(job.technician?.name || 'Unassigned')}</span></p>
+        <p><strong>Estimate</strong><span>${money(job.estimate?.total)}</span></p>
+        <p><strong>Invoice</strong><span>${job.invoice ? esc(job.invoice.number)+' · '+money(job.invoice.totals?.total) : 'Not generated'}</span></p>
+        ${job.invoice ? `<p><strong>Invoice status</strong><span>${esc(titleCase(job.invoice.status))}</span></p>` : ''}
+      </div>
+      <div class="job-actions">
+        <button class="btn btn-light btn-small" data-detail="${esc(job.id)}">Details</button>
+        ${next ? `<button class="btn btn-primary btn-small" data-advance="${esc(job.id)}" data-to="${next[0]}">${next[1]}</button>` : ''}
+        ${job.status==='COMPLETED' ? `<button class="btn btn-primary btn-small" data-invoice="${esc(job.id)}">Generate invoice</button>` : ''}
+        ${job.invoice?.status==='PENDING_APPROVAL' && user.role!=='technician' ? `<button class="btn btn-primary btn-small" data-approve="${esc(job.id)}">Approve invoice</button>` : ''}
+        ${job.status==='INVOICED' && job.invoice?.status==='SENT' && user.role!=='technician' ? `<button class="btn btn-primary btn-small" data-paid="${esc(job.id)}">Mark paid</button>` : ''}
+      </div>
+    </article>`;
+  }).join('') : `<div class="empty"><strong>No jobs match this view.</strong>Try a different search or status filter.</div>`;
   bindJobButtons();
 }
 function bindJobButtons() {
-  document.querySelectorAll('[data-detail]').forEach(b => b.onclick = () => showJob(b.dataset.detail));
-  document.querySelectorAll('[data-advance]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.advance}/advance`, {to:b.dataset.to}, 'Job updated.'));
-  document.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.approve}/approve-invoice`, {}, 'Invoice approved.'));
-  document.querySelectorAll('[data-paid]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.paid}/mark-paid`, {}, 'Job marked paid.'));
-  document.querySelectorAll('[data-invoice]').forEach(b => b.onclick = () => showJob(b.dataset.invoice, true));
+  $$('[data-detail]').forEach(b => b.onclick = () => showJob(b.dataset.detail));
+  $$('[data-advance]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.advance}/advance`, {to:b.dataset.to}, 'Job updated.', b));
+  $$('[data-approve]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.approve}/approve-invoice`, {}, 'Invoice approved.', b));
+  $$('[data-paid]').forEach(b => b.onclick = () => action(`/api/jobs/${b.dataset.paid}/mark-paid`, {}, 'Job marked paid.', b));
+  $$('[data-invoice]').forEach(b => b.onclick = () => showJob(b.dataset.invoice, true));
 }
-async function action(path, body, message) {
-  try { await api(path, {method:'POST', body:JSON.stringify(body)}); toast(message); await refreshDashboard(); }
-  catch (e) { toast(e.message); }
+async function action(path, body, message, button) {
+  setLoading(button, true, 'Working...');
+  try {
+    await api(path, {method:'POST', body:JSON.stringify(body)});
+    toast(message);
+    await refreshDashboard();
+  } catch (e) {
+    toast(e.message, true);
+    setLoading(button, false);
+  }
 }
 function showJob(id, invoiceMode=false) {
   const job = jobs.find(j => j.id === id); if (!job) return;
-  $('#jobDetail').innerHTML = `<div class="detail"><button class="close" onclick="document.querySelector('#jobDialog').close()" aria-label="Close">×</button>
-    <p class="eyebrow">${esc(job.id)}</p><h2>${esc(job.customer)}</h2><span class="badge">${esc(job.status)}</span>
+  $('#jobDetail').innerHTML = `<div class="detail">
+    <button class="close" onclick="document.querySelector('#jobDialog').close()" aria-label="Close">×</button>
+    <p class="eyebrow">${esc(job.id)}</p><h2>${esc(job.customer)}</h2>
+    <span class="badge ${statusClass(job.status)}">${esc(titleCase(job.status))}</span>
     <div class="detail-grid">
-      <div><span>Service</span>${esc(job.service)} · ${esc(job.urgency)}</div><div><span>Technician</span>${esc(job.technician?.name || 'Unassigned')}</div>
-      <div><span>Contact</span>${esc(job.email)}<br>${esc(job.phone)}</div><div><span>Address</span>${esc(job.address)} · ${esc(job.zone)}</div>
-      <div><span>Preferred time</span>${esc(job.preferredWindow)}</div><div><span>Estimate</span>${money(job.estimate?.total)}</div>
-    </div><p>${esc(job.description)}</p>
-    ${job.invoice ? `<div class="invoice-box"><h3>${esc(job.invoice.number)}</h3><p>Status ${esc(job.invoice.status)} · Total ${money(job.invoice.totals?.total)}</p></div>` : ''}
+      <div><span>Service</span>${esc(titleCase(job.service))} · ${esc(titleCase(job.urgency))}</div>
+      <div><span>Technician</span>${esc(job.technician?.name || 'Unassigned')}</div>
+      <div><span>Contact</span>${esc(job.email)}<br>${esc(job.phone)}</div>
+      <div><span>Address</span>${esc(job.address)} · ${esc(titleCase(job.zone))}</div>
+      <div><span>Preferred time</span>${esc(job.preferredWindow)}</div>
+      <div><span>Estimate</span>${money(job.estimate?.total)}</div>
+    </div>
+    <h3>Problem description</h3><p>${esc(job.description)}</p>
+    ${job.invoice ? `<div class="invoice-box"><h3>${esc(job.invoice.number)}</h3><p>Status ${esc(titleCase(job.invoice.status))} · Total ${money(job.invoice.totals?.total)}</p></div>` : ''}
     ${invoiceMode && job.status==='COMPLETED' ? `<form id="invoiceForm" class="invoice-box form-grid">
       <label>Labor hours<input name="laborHours" type="number" min="0" max="100" step="0.25" value="1" required></label>
       <label>Discount %<input name="discountPct" type="number" min="0" max="50" step="1" value="0"></label>
       <label>Part name<input name="partName" placeholder="Optional"></label>
       <label>Part price<input name="partPrice" type="number" min="0" step="0.01" value="0"></label>
-      <p class="error wide" id="invoiceError"></p><button class="btn btn-primary wide" type="submit">Generate invoice</button></form>` : ''}
-    <h3>History</h3><p>${job.history.map(h => esc(h.to)+' · '+new Date(h.at).toLocaleString()).join('<br>')}</p></div>`;
+      <p class="error wide" id="invoiceError"></p>
+      <button class="btn btn-primary wide" id="invoiceSubmit" type="submit">Generate invoice</button>
+    </form>` : ''}
+    <div class="invoice-box"><h3>History</h3>
+      <ul class="history-list">${job.history.map(h => `<li><strong>${esc(titleCase(h.to))}</strong><span>${esc(new Date(h.at).toLocaleString())}</span></li>`).join('')}</ul>
+    </div>
+  </div>`;
   $('#jobDialog').showModal();
   const form = $('#invoiceForm');
   if (form) form.onsubmit = async e => {
     e.preventDefault();
+    const btn = $('#invoiceSubmit');
     const f = Object.fromEntries(new FormData(form).entries());
     const parts = f.partName.trim() ? [{name:f.partName.trim(),qty:1,unitPrice:Number(f.partPrice||0)}] : [];
+    setLoading(btn, true, 'Generating...');
     try {
       await api(`/api/jobs/${id}/complete-invoice`, {method:'POST', body:JSON.stringify({
         laborHours:Number(f.laborHours),discountPct:Number(f.discountPct||0),parts})});
       $('#jobDialog').close(); toast('Invoice generated.'); await refreshDashboard();
-    } catch (err) { $('#invoiceError').textContent = err.message; }
+    } catch (err) {
+      $('#invoiceError').textContent = err.message;
+      setLoading(btn, false);
+    }
   };
 }
 $('#searchInput').addEventListener('input', renderJobs);
 $('#statusFilter').addEventListener('change', renderJobs);
 $('#refreshBtn').addEventListener('click', refreshDashboard);
-$('#flushBtn').addEventListener('click', () => action('/api/outbox/flush', {}, 'Notification queue flushed.'));
+$('#flushBtn').addEventListener('click', event => action('/api/outbox/flush', {}, 'Notification queue flushed.', event.currentTarget));
 $('#logoutBtn').addEventListener('click', async () => {
   try { await api('/api/auth/logout', {method:'POST', body:'{}'}); } catch (_) {}
-  token=''; user=null; sessionStorage.removeItem('fixflow-token'); $('#dashboard').hidden=true; toast('Logged out.');
+  token=''; user=null; jobs=[];
+  sessionStorage.removeItem('fixflow-token');
+  $('#dashboard').hidden=true;
+  $('#staffBtn').textContent='Staff login';
+  toast('Logged out.');
+  window.scrollTo({top:0, behavior:'smooth'});
 });
-loadServices(); restoreSession();
+
+function initChrome() {
+  const topbar = $('#topbar');
+  const onScroll = () => topbar.classList.toggle('scrolled', window.scrollY > 12);
+  onScroll();
+  window.addEventListener('scroll', onScroll, {passive:true});
+
+  const revealItems = $$('.reveal');
+  if (!('IntersectionObserver' in window)) {
+    revealItems.forEach(el => el.classList.add('visible'));
+    return;
+  }
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+        observer.unobserve(entry.target);
+      }
+    });
+  }, {threshold:.12, rootMargin:'0px 0px -40px'});
+  revealItems.forEach(el => observer.observe(el));
+}
+initChrome();
+loadServices();
+restoreSession();
