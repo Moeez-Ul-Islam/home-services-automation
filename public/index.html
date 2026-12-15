@@ -134,9 +134,9 @@
         <span class="secure-pill">● Duplicate protected</span>
       </div>
       <div class="form-grid">
-        <label>Full name<input name="customer" autocomplete="name" required maxlength="120" placeholder="Jane Smith"></label>
+        <label>Full name<input name="customer" autocomplete="name" required minlength="2" maxlength="120" placeholder="Jane Smith"></label>
         <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254" placeholder="jane@example.com"></label>
-        <label>Phone<input name="phone" autocomplete="tel" inputmode="tel" required maxlength="32" placeholder="+1 555 010 2233"></label>
+        <label>Phone<input name="phone" type="tel" autocomplete="tel" inputmode="tel" required minlength="10" maxlength="32" placeholder="+1 415 867 2233"><span class="field-meta"><span>Include country code, for example +92</span></span></label>
         <label>Service<select name="service" id="serviceSelect" required></select></label>
         <label class="wide">Address<input name="address" autocomplete="street-address" required maxlength="240" placeholder="12 Oak Street"></label>
         <label>Zone<select name="zone" id="zoneSelect"><option value="central">Central</option><option value="north">North</option><option value="south">South</option></select></label>
@@ -199,6 +199,7 @@
 
 <dialog id="jobDialog" class="dialog wide-dialog"><div id="jobDetail"></div></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/engine.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

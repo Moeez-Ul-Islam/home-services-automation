@@ -81,8 +81,55 @@
              slaHours: urgency === 'emergency' ? 2 : urgency === 'high' ? 8 : CATALOG[service].slaHours };
   }
 
-  /* Strict shape validation, shared by demo, backend and (mirrored) n8n.
-     Wrong types are rejected, never stringified into '[object Object]'. */
+  /* Strict shape validation, shared by the website form (loaded via
+     /engine.js), the backend and (mirrored) n8n. Wrong types are rejected,
+     never stringified into '[object Object]'. Obvious junk is rejected too:
+     fake phone patterns (1111111111, 1234567890, 1212121212), a local
+     number with no country code, digit-only names, addresses with no house
+     number and one-word descriptions. A plausible-looking but wrong number
+     can only be caught by SMS/email verification, which needs a provider. */
+  function isFakeDigits(digits) {
+    if (/^(\d)\1+$/.test(digits)) return true;               // 1111111111
+    if (new Set(digits).size <= 2) return true;              // 1112221112
+    for (var period = 1; period <= 3; period++) {            // 1212121212
+      var repeated = true;
+      for (var i = period; i < digits.length; i++)
+        if (digits[i] !== digits[i - period]) { repeated = false; break; }
+      if (repeated) return true;
+    }
+    var core = digits.length === 11 && digits[0] === '1' ? digits.slice(1) : digits;
+    var asc = true, desc = true;
+    for (var j = 1; j < core.length; j++) {
+      var diff = Number(core[j]) - Number(core[j - 1]);
+      if (diff !== 1 && !(core[j - 1] === '9' && core[j] === '0')) asc = false;
+      if (diff !== -1 && !(core[j - 1] === '0' && core[j] === '9')) desc = false;
+    }
+    return asc || desc;                                      // 1234567890
+  }
+  function phoneProblem(rawPhone) {
+    var phone = typeof rawPhone === 'string'
+      ? rawPhone.trim().replace(/(?:ext\.?|x)\s*\d{1,6}$/i, '').trim() : '';
+    if (!/^\+?[\d\s().-]+$/.test(phone))
+      return 'Enter a valid phone number, for example +1 415 867 2233.';
+    var digits = phone.replace(/\D/g, '');
+    var international = phone[0] === '+';
+    if (digits.length < 10 || digits.length > 15 || isFakeDigits(digits))
+      return 'Enter a real phone number. Repeated or sequential digits are not accepted.';
+    if (international && digits[0] === '0')
+      return 'Enter a valid phone number with country code, for example +92 320 1234567.';
+    var nanp = null;
+    if (international && digits[0] === '1') {
+      if (digits.length !== 11) return 'A +1 number must have 10 digits after the country code.';
+      nanp = digits.slice(1);
+    } else if (!international) {
+      if (digits.length === 10) nanp = digits;
+      else if (digits.length === 11 && digits[0] === '1') nanp = digits.slice(1);
+      else return 'Include your country code, for example +92 320 1234567.';
+    }
+    if (nanp && (!/^[2-9]/.test(nanp) || !/^[2-9]/.test(nanp.slice(3)) || nanp.slice(1, 3) === '11'))
+      return 'Enter a valid phone number, for example +1 415 867 2233.';
+    return null;
+  }
   function validateLead(lead, key) {
     var e = [];
     if (typeof key !== 'string' || key.trim().length < 8 || key.length > 128)
@@ -99,19 +146,38 @@
         e.push(field + ' must be a string (max ' + max + ' chars).');
     }
     reqStr('customer', 200, 'customer');
-    if (typeof lead.customer === 'string' && /[\u0000-\u001f\u007f]/.test(lead.customer))
-      e.push('customer must be a single line without control characters.');
+    if (typeof lead.customer === 'string' && lead.customer.trim()) {
+      var name = lead.customer.trim();
+      if (/[\u0000-\u001f\u007f]/.test(lead.customer))
+        e.push('customer must be a single line without control characters.');
+      else if (name.length < 2 || !/\p{L}/u.test(name) || /\d/.test(name) ||
+               /^(.)\1+$/.test(name.replace(/\s/g, '')))
+        e.push('Enter your real full name (letters only).');
+    }
     reqStr('address', 500, 'service address');
+    if (typeof lead.address === 'string' && lead.address.trim()) {
+      var address = lead.address.trim();
+      if (address.length < 8 || !/\d/.test(address) || !/\p{L}/u.test(address) ||
+          /^(.)\1+$/.test(address.replace(/\s/g, '')))
+        e.push('Enter a full service address with house number and street name.');
+    }
     reqStr('description', 2000, 'job description');
+    if (typeof lead.description === 'string' && lead.description.trim()) {
+      var description = lead.description.trim();
+      if (description.length < 10 || description.split(/\s+/).length < 2 ||
+          !/\p{L}/u.test(description) || /^(.)\1+$/.test(description.replace(/\s/g, '')))
+        e.push('Describe the problem in at least 10 characters.');
+    }
     optStr('zone', 100); optStr('preferredWindow', 200); optStr('service', 50);
+    if (typeof lead.zone === 'string' && lead.zone.trim() &&
+        ['central', 'north', 'south'].indexOf(lead.zone.trim().toLowerCase()) === -1)
+      e.push('zone must be central, north or south.');
     var email = typeof lead.email === 'string' ? lead.email.trim() : '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
-        email.split('@')[0].length > 64) e.push('a valid email is required.');
-    var phone = typeof lead.phone === 'string'
-      ? lead.phone.trim().replace(/(?:ext\.?|x)\s*\d{1,6}$/i, '').trim() : '';
-    var digits = phone.replace(/\D/g, '');
-    if (!/^\+?[\d\s().-]+$/.test(phone) || digits.length < 10 || digits.length > 15)
-      e.push('a valid phone is required (10-15 digits).');
+    if (email.length > 254 || email.split('@')[0].length > 64 ||
+        !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/.test(email))
+      e.push('Enter a valid email address.');
+    var problem = phoneProblem(lead.phone);
+    if (problem) e.push(problem);
     if (lead.service != null && String(lead.service).trim() !== '' &&
         !hasOwn(CATALOG, normService(lead.service)))
       e.push('unknown service. Use: ' + Object.keys(CATALOG).join(', ') + '.');
@@ -394,7 +460,7 @@
   };
 
   return { Engine: Engine, CATALOG: CATALOG, TRANSITIONS: TRANSITIONS, classify: classify,
-           validateLead: validateLead, priceJob: priceJob, pickTechnician: pickTechnician,
+           validateLead: validateLead, phoneProblem: phoneProblem, priceJob: priceJob, pickTechnician: pickTechnician,
            backoffDelayMs: backoffDelayMs, hashString: hashString,
            normAddress: normAddress, normService: normService, normText: normText,
            MANUAL_TRANSITIONS: MANUAL_TRANSITIONS };

@@ -314,3 +314,5 @@ footer nav a{color:#c7d8d1}footer nav a:hover{color:#fff}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .reveal{opacity:1;transform:none}
 }
+
+input[aria-invalid='true'],textarea[aria-invalid='true'],select[aria-invalid='true']{border-color:var(--danger)!important;box-shadow:0 0 0 3px rgba(180,35,24,.16)}

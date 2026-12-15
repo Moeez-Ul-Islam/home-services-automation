@@ -51,7 +51,7 @@ test('health honestly reports serverless ephemeral storage', async () => {
 });
 
 test('booking auto-flushes its notification in-request (no worker needed)', async () => {
-  const body = { customer: 'Vercel Customer', email: 'vercel@example.com', phone: '+1 555 010 7777',
+  const body = { customer: 'Vercel Customer', email: 'vercel@example.com', phone: '+1 415 867 7777',
     address: '7 Cloud Lane', zone: 'north', service: 'plumbing',
     description: 'Leaking pipe under the sink', preferredWindow: 'Today' };
   const send = () => fetch(base + '/api/public/leads', { method: 'POST',

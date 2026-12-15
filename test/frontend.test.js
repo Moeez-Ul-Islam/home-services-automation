@@ -33,7 +33,7 @@ test('production frontend and assets are served with CSP', async () => {
 test('public services and booking are duplicate-safe without exposing PII', async () => {
   const services = await (await fetch(base + '/api/public/services')).json();
   assert.ok(services.services.some(s => s.id === 'plumbing' && s.startingPrice > 0));
-  const body = { customer: 'Public Customer', email: 'public@example.com', phone: '+1 555 010 9999',
+  const body = { customer: 'Public Customer', email: 'public@example.com', phone: '+1 415 867 9999',
     address: '99 Pine Street', zone: 'north', service: 'plumbing',
     description: 'Burst pipe flooding the kitchen floor', preferredWindow: 'Today' };
   const send = () => fetch(base + '/api/public/leads', { method: 'POST',
@@ -52,4 +52,24 @@ test('public booking honeypot and invalid data are rejected', async () => {
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'public-booking-spam' },
     body: JSON.stringify({ website: 'spam.example' }) });
   assert.strictEqual(res.status, 422);
+});
+test('public booking rejects fake phone and junk data with 422', async () => {
+  const good = { customer: 'Public Customer', email: 'public2@example.com',
+    phone: '+1 415 867 9998', address: '99 Pine Street', zone: 'north',
+    service: 'plumbing', description: 'Burst pipe flooding the kitchen floor',
+    preferredWindow: 'Today' };
+  let n = 0;
+  for (const bad of [{ phone: '1111111111' }, { phone: '1234567890' },
+      { phone: '03201234567' }, { customer: '12345' }, { email: 'not-an-email' },
+      { address: 'x' }, { description: 'leak' }]) {
+    const res = await fetch(base + '/api/public/leads', { method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+        'Idempotency-Key': 'public-junk-' + (++n) },
+      body: JSON.stringify({ ...good, ...bad }) });
+    assert.strictEqual(res.status, 422, JSON.stringify(bad));
+  }
+  const home = await (await fetch(base + '/')).text();
+  assert.match(home, /\/engine\.js/);
+  const appJs = await (await fetch(base + '/app.js')).text();
+  assert.match(appJs, /HomeServicesEngine\.validateLead/);
 });

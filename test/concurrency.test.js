@@ -11,8 +11,8 @@ const { createApp } = require('../server/app');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-conc-'));
 let server, base, db, service, cfg, adminToken;
 let senderMode = 'ok'; const senderKeys = []; let senderCalls = 0;
-const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+15550102233',
-  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'sink leak' }, o || {});
+const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+14158672233',
+  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'Kitchen sink is leaking' }, o || {});
 async function req(method, p, { token, apiKey, idem, body, ip } = {}) {
   const res = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json',
     ...(token ? { Authorization: 'Bearer ' + token } : {}),
@@ -56,18 +56,18 @@ test('20 parallel submissions, one idempotency key: exactly 1 job', async () => 
 test('50 parallel distinct customers: all accepted, no 500s', async () => {
   const rs = await Promise.all(Array.from({ length: 50 }, (_, i) =>
     postLead('conc-distinct-' + i, lead({ email: 'c' + i + '@example.com',
-      phone: '+1555020' + String(1000 + i), address: i + ' Pine St' }), '10.0.2.1')));
+      phone: '+1415867' + String(1000 + i), address: i + ' Pine St' }), '10.0.2.1')));
   assert.ok(rs.every(r => r.status === 202), rs.map(r => r.status).join(','));
   assert.strictEqual(new Set(rs.map(r => r.json.job.id)).size, 50);
 });
 
 test('idempotent replays do not burn the new-lead creation limit', async () => {
   const first = await postLead('conc-replay-1', lead({ email: 'r@example.com',
-    phone: '+15550303333', address: '3 Replay Rd' }), '10.0.3.1');
+    phone: '+14158673333', address: '3 Replay Rd' }), '10.0.3.1');
   assert.strictEqual(first.status, 202);
   for (let i = 0; i < 70; i++) {
     const r = await postLead('conc-replay-1', lead({ email: 'r@example.com',
-      phone: '+15550303333', address: '3 Replay Rd' }), '10.0.3.1');
+      phone: '+14158673333', address: '3 Replay Rd' }), '10.0.3.1');
     assert.strictEqual(r.status, 200, 'replay ' + i);
     assert.strictEqual(r.json.duplicate, true);
   }
@@ -77,7 +77,7 @@ test('new-lead flood gets 429 with Retry-After; another IP is unaffected', async
   let last;
   for (let i = 0; i < 65; i++) {
     last = await postLead('conc-flood-' + i, lead({ email: 'f' + i + '@example.com',
-      phone: '+1555040' + String(1000 + i), address: i + ' Flood Ave' }), '10.0.4.1');
+      phone: '+1415867' + String(1000 + i), address: i + ' Flood Ave' }), '10.0.4.1');
     if (last.status === 429) break;
   }
   assert.strictEqual(last.status, 429);
@@ -85,7 +85,7 @@ test('new-lead flood gets 429 with Retry-After; another IP is unaffected', async
   assert.strictEqual(last.headers.get('x-ratelimit-remaining'), '0');
   assert.ok(last.json.retryAfterSec >= 1);
   const other = await postLead('conc-other-ip-1', lead({ email: 'o@example.com',
-    phone: '+15550505555', address: '5 Other St' }), '10.0.4.2');
+    phone: '+14158675555', address: '5 Other St' }), '10.0.4.2');
   assert.strictEqual(other.status, 202);
 });
 
@@ -109,7 +109,7 @@ test('natural dedupe does not leak PII to a different email', async () => {
 
 test('advance / approve / mark-paid retries are idempotent', async () => {
   const a = await postLead('conc-life-1', lead({ email: 'life@example.com',
-    phone: '+15550606666', address: '6 Life Ln', service: 'hvac', zone: 'central' }), '10.0.6.1');
+    phone: '+14158676666', address: '6 Life Ln', service: 'hvac', zone: 'central' }), '10.0.6.1');
   const id = a.json.job.id;
   for (const to of ['DISPATCHED', 'DISPATCHED', 'IN_PROGRESS', 'COMPLETED']) {
     const r = await req('POST', '/api/jobs/' + id + '/advance', { token: adminToken, body: { to }, ip: '10.0.6.2' });
@@ -171,7 +171,7 @@ test('queue saturation: new leads get 503 + Retry-After, duplicates still succee
   cfg.maxQueuedNotifications = 5;
   try {
     const r = await postLead('conc-saturated-1', lead({ email: 's@example.com',
-      phone: '+15550707777', address: '7 Sat St' }), '10.0.7.1');
+      phone: '+14158677777', address: '7 Sat St' }), '10.0.7.1');
     assert.strictEqual(r.status, 503);
     assert.ok(Number(r.headers.get('retry-after')) >= 1);
     const dup = await postLead('conc-same-key-1', lead(), '10.0.7.1');

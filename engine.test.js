@@ -4,7 +4,7 @@ let pass = 0;
 function test(name, fn) { try { fn(); pass++; console.log('ok -', name); }
   catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1; } }
 const lead = (o) => Object.assign({ customer: 'Jane Smith', email: 'jane@example.com',
-  phone: '+1 555 010 2233', address: '12 Oak Street', zone: 'north', service: 'plumbing',
+  phone: '+1 415 867 2233', address: '12 Oak Street', zone: 'north', service: 'plumbing',
   description: 'Kitchen sink leak under the cabinet, water pooling', preferredWindow: 'Tomorrow 9-11 AM' }, o || {});
 
 test('valid lead creates scheduled job with technician and estimate', () => {
@@ -104,7 +104,7 @@ test('big discount also needs approval, invalid discount rejected', () => {
 });
 test('notifications batch in groups of 5', () => {
   const e = new Engine();
-  for (let i = 0; i < 6; i++) e.submitLead(lead({ phone: '+1 555 010 33' + i, address: i + ' Pine St',
+  for (let i = 0; i < 6; i++) e.submitLead(lead({ phone: '+1 415 867 330' + i, address: i + ' Pine St',
     email: 'c' + i + '@example.com' }), 'lead-batch-00' + i);
   assert.strictEqual(e.notifyQueue.length, 6);
   const out = e.flushNotifications('test');

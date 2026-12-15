@@ -43,7 +43,7 @@ button.ghost{background:#fff;color:var(--teal);border:1px solid var(--teal)}butt
 <section class="card"><h2>New service request</h2>
 <label>Customer</label><input id="customer" value="Jane Smith">
 <label>Email</label><input id="email" value="jane@example.com">
-<label>Phone</label><input id="phone" value="+1 555 010 2233">
+<label>Phone</label><input id="phone" value="+1 415 867 2233">
 <label>Service address</label><input id="address" value="12 Oak Street">
 <label>Service</label><select id="service"><option>plumbing</option><option>hvac</option><option>electrical</option><option>cleaning</option><option>handyman</option></select>
 <label>Zone</label><select id="zone"><option>north</option><option>central</option><option>south</option></select>
@@ -103,8 +103,8 @@ $('resend').onclick=()=>{if(lastPayload)submit(lastPayload.lead,lastPayload.key)
 $('batch').onclick=()=>{const s=[['plumbing','Burst pipe flooding basement emergency','north'],
  ['hvac','AC not working, house is hot','central'],['electrical','Breaker keeps tripping, sparking outlet','south'],
  ['cleaning','Deep clean before guests arrive','central'],['handyman','Mount TV and fix door hinge','north']];
- s.forEach((x,i)=>{seq++;submit({customer:'Customer '+(seq),email:'customer'+seq+'@example.com',
-   phone:'+1 555 020 10'+seq,address:(20+seq)+' Maple Ave',service:x[0],zone:x[2],
+ s.forEach((x,i)=>{seq++;submit({customer:'Sample Customer',email:'customer'+seq+'@example.com',
+   phone:'+1 415 867 10'+seq,address:(20+seq)+' Maple Ave',service:x[0],zone:x[2],
    preferredWindow:'Today',description:x[1]},'lead-sample-'+Date.now()+'-'+seq);});};
 $('provider').onchange=e=>providerMode=e.target.value;
 $('flush').onclick=()=>{engine.flushNotifications('manual flush');render();};

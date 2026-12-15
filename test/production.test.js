@@ -14,7 +14,7 @@ const dbPath = path.join(tmp, 'test.db');
 let server, base, db, service, cfg, adminToken;
 let senderDown = false;
 const lead = o => Object.assign({ customer: 'Jane Smith', email: 'jane@example.com',
-  phone: '+1 555 010 2233', address: '12 Oak Street', zone: 'north', service: 'plumbing',
+  phone: '+1 415 867 2233', address: '12 Oak Street', zone: 'north', service: 'plumbing',
   description: 'Kitchen sink leak under the cabinet, water pooling', preferredWindow: 'Tomorrow 9-11 AM' }, o || {});
 
 async function req(method, p, { token, apiKey, idem, body } = {}) {

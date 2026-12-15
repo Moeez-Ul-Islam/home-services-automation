@@ -10,8 +10,8 @@ const { Service } = require('../server/service');
 const { createApp } = require('../server/app');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-grill-'));
 let server, base, db, service, cfg, adminToken, sendCount = 0;
-const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+15550102233',
-  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'sink leak' }, o || {});
+const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+14158672233',
+  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'Kitchen sink is leaking' }, o || {});
 async function req(method, p, { token, apiKey, idem, body } = {}) {
   const res = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json',
     ...(token ? { Authorization: 'Bearer ' + token } : {}),

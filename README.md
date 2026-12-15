@@ -65,7 +65,7 @@ curl -X POST https://your-n8n.example/webhook/home-services-lead \
   -H "Idempotency-Key: lead-2026-0001" \
   -d '{
     "customer": "Jane Smith", "email": "jane@example.com",
-    "phone": "+1 555 010 2233", "address": "12 Oak Street",
+    "phone": "+1 415 867 2233", "address": "12 Oak Street",
     "zone": "north", "service": "plumbing",
     "description": "Kitchen sink leak, water pooling",
     "preferredWindow": "Tomorrow 9-11 AM"

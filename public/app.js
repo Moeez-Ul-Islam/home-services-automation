@@ -90,17 +90,33 @@ $('#descriptionInput').addEventListener('input', event => {
   $('#descriptionCount').textContent = `${event.target.value.length} / 1000`;
 });
 
+$('#bookingForm').addEventListener('input', event => event.target.removeAttribute?.('aria-invalid'));
 $('#bookingForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget, btn = $('#bookingSubmit'), error = $('#bookingError'), success = $('#bookingSuccess');
   error.textContent = ''; success.hidden = true;
-  if (!form.reportValidity()) {
-    error.textContent = 'Please complete the highlighted fields and describe the problem in at least 10 characters.';
+  const body = Object.fromEntries(new FormData(form).entries());
+  // Same validator the backend runs (shared /engine.js), so a fake phone or
+  // junk field is stopped here with a clear message and again on the server.
+  const problems = window.HomeServicesEngine
+    ? window.HomeServicesEngine.validateLead(body, bookingKey) : [];
+  form.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+  if (problems.length || !form.reportValidity()) {
+    const message = problems[0] ||
+      'Please complete the highlighted fields and describe the problem in at least 10 characters.';
+    error.textContent = message;
+    const fieldName = /phone|country code/i.test(message) ? 'phone'
+      : /email/i.test(message) ? 'email'
+      : /name|customer/i.test(message) ? 'customer'
+      : /address/i.test(message) ? 'address'
+      : /describe|description/i.test(message) ? 'description' : null;
+    const field = fieldName && form.elements[fieldName];
+    if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); }
+    toast(message, true);
     return;
   }
   setLoading(btn, true, 'Scheduling your technician...');
   try {
-    const body = Object.fromEntries(new FormData(form).entries());
     const data = await api('/api/public/leads', {method:'POST', headers:{'Idempotency-Key':bookingKey}, body:JSON.stringify(body)});
     const job = data.job;
     success.innerHTML = `<strong>${data.duplicate ? 'This request is already scheduled.' : 'Your technician request is scheduled.'}</strong>

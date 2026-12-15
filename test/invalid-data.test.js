@@ -10,8 +10,8 @@ const { loadConfig } = require('../server/config');
 const { openDb } = require('../server/db');
 const { Service } = require('../server/service');
 const { createApp } = require('../server/app');
-const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+15550102233',
-  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'sink leak' }, o || {});
+const lead = o => Object.assign({ customer: 'Jane', email: 'jane@example.com', phone: '+14158672233',
+  address: '12 Oak St', zone: 'north', service: 'plumbing', description: 'Kitchen sink is leaking' }, o || {});
 
 test('prototype keys are not services; case/space variants normalize', () => {
   for (const svc of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])
@@ -33,7 +33,7 @@ test('engine rejects wrong types and junk instead of coercing', () => {
   assert.throws(() => e.submitLead(lead(), '        '), err => err.code === 422);
   assert.throws(() => e.submitLead(lead(), 'k'.repeat(129)), err => err.code === 422);
   // Legit phone with extension is accepted.
-  assert.strictEqual(e.submitLead(lead({ phone: '+1 555 010 2233 ext 123' }), 'key-ext-1').duplicate, false);
+  assert.strictEqual(e.submitLead(lead({ phone: '+1 415 867 2233 ext 123' }), 'key-ext-1').duplicate, false);
 });
 
 test('address spacing/punctuation variants dedupe to the open job', () => {
@@ -98,7 +98,7 @@ test('API: prototype service 422, capitalized service accepted and normalized', 
     assert.strictEqual(r.status, 422, svc);
   }
   const ok = await req('POST', '/api/leads', { apiKey: cfg.webhookApiKey, idem: 'inv-caps-1',
-    body: lead({ service: ' Plumbing ', phone: '+15550103344', address: '4 Caps Ct' }) });
+    body: lead({ service: ' Plumbing ', phone: '+14158673344', address: '4 Caps Ct' }) });
   assert.strictEqual(ok.status, 202);
   assert.strictEqual(ok.json.job.service, 'plumbing');
   assert.ok(Number.isFinite(ok.json.job.estimate.total));
@@ -111,7 +111,7 @@ test('API: null/array/string bodies are 422, never 500', async () => {
     assert.strictEqual((await req('POST', '/api/leads', { apiKey: cfg.webhookApiKey, idem: 'inv-body-1', rawBody })).status, 422, rawBody);
   }
   const a = await req('POST', '/api/leads', { apiKey: cfg.webhookApiKey, idem: 'inv-adv-1',
-    body: lead({ phone: '+15550105566', address: '8 Null Way' }) });
+    body: lead({ phone: '+14158675566', address: '8 Null Way' }) });
   const id = a.json.job.id;
   assert.strictEqual((await req('POST', '/api/jobs/' + id + '/advance', { token: adminToken, rawBody: 'null' })).status, 422);
   assert.strictEqual((await req('POST', '/api/jobs/' + id + '/complete-invoice', { token: adminToken, rawBody: '[]' })).status, 422);
@@ -119,7 +119,7 @@ test('API: null/array/string bodies are 422, never 500', async () => {
 
 test('API: advance cannot reach INVOICED/PAID without invoice and payment', async () => {
   const a = await req('POST', '/api/leads', { apiKey: cfg.webhookApiKey, idem: 'inv-adv-2',
-    body: lead({ phone: '+15550107788', address: '9 Bypass Rd' }) });
+    body: lead({ phone: '+14158677788', address: '9 Bypass Rd' }) });
   const id = a.json.job.id;
   for (const to of ['DISPATCHED', 'IN_PROGRESS', 'COMPLETED'])
     assert.strictEqual((await req('POST', '/api/jobs/' + id + '/advance', { token: adminToken, body: { to } })).status, 200);
@@ -175,4 +175,26 @@ test('n8n complete node requires explicit COMPLETED and sane money', () => {
   const ok = runNode('Complete And Invoice',
     { body: { jobId: 'JOB-1', status: 'COMPLETED', laborHours: 1, parts: [] } }, store);
   assert.ok(Number.isFinite(ok.invoice.totals.total) && ok.invoice.totals.total > 0);
+});
+
+test('fake phones and junk fields are rejected; real international number passes', () => {
+  const badPhones = ['1111111111', '9999999999', '1234567890', '0987654321',
+    '1212121212', '1231231231', '1112221112', '03201234567', '12345',
+    '+1 015 867 2233', '+1 415 067 2233', '+0 415 867 2233', '415-867-223',
+    '+1 415 867 22334', 'call-me-now', '++++++++++'];
+  for (const phone of badPhones)
+    assert.ok(validateLead(lead({ phone }), 'key-phone-1').length, phone);
+  for (const phone of ['+1 415 867 2233', '415 867 2233', '1 415 867 2233',
+      '+92 320 6265234', '+44 20 7946 0958', '+1 415 867 2233 ext 123'])
+    assert.deepStrictEqual(validateLead(lead({ phone }), 'key-phone-2'), [], phone);
+  for (const bad of [{ customer: '12345' }, { customer: 'aaaa' }, { customer: 'A' },
+      { customer: 'Jane2' }, { email: 'jane@example' }, { email: 'jane..doe@example.com' },
+      { email: '@example.com' }, { email: 'jane@example.c' },
+      { address: 'x' }, { address: 'Oak Street' }, { address: '12345678' },
+      { description: 'leak' }, { description: 'aaaaaaaaaa' }, { description: '1234567890' },
+      { zone: 'east' }])
+    assert.ok(validateLead(lead(bad), 'key-junk-1').length, JSON.stringify(bad));
+  const n8nBad = runNode('Validate Lead',
+    { body: lead({ phone: '1111111111' }), headers: { 'idempotency-key': 'n8n-key-9' } }, {});
+  assert.strictEqual(n8nBad.valid, false);
 });

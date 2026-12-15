@@ -8,8 +8,9 @@ def code(js): return {"jsCode": js}
 
 VALIDATE = r"""
 // 1) Validate lead. Reject bad data early with 422. Never trust client prices.
-// Strict types: objects/arrays in string fields are rejected, never coerced.
-// Service is normalized (trim/lowercase) and checked with hasOwnProperty so
+// Mirrors engine.js validateLead: strict types, fake phone patterns
+// (1111111111, 1234567890, 1212121212), local numbers with no country code,
+// digit-only names, addresses with no house number, one-word descriptions.
 // 'constructor'/'__proto__' cannot pass as a service via Object.prototype.
 const raw = $input.first().json;
 const body = (raw && typeof raw.body === 'object' && raw.body) ? raw.body : raw;
@@ -25,19 +26,72 @@ if (typeof key !== 'string' || key.trim().length < 8 || key.length > 128)
 const reqStr = (f, max) => { if (typeof lead[f] !== 'string' || !lead[f].trim() || lead[f].length > max)
   errors.push(f + ' required (string, max ' + max + ' chars)'); };
 reqStr('customer', 200); reqStr('address', 500); reqStr('description', 2000);
-if (typeof lead.customer === 'string' && /[\u0000-\u001f\u007f]/.test(lead.customer))
-  errors.push('customer must be a single line without control characters');
+if (typeof lead.customer === 'string' && lead.customer.trim()) {
+  const name = lead.customer.trim();
+  if (/[\u0000-\u001f\u007f]/.test(lead.customer))
+    errors.push('customer must be a single line without control characters');
+  else if (name.length < 2 || !/\p{L}/u.test(name) || /\d/.test(name) ||
+           /^(.)\1+$/.test(name.replace(/\s/g, '')))
+    errors.push('Enter your real full name (letters only).');
+}
+if (typeof lead.address === 'string' && lead.address.trim()) {
+  const address = lead.address.trim();
+  if (address.length < 8 || !/\d/.test(address) || !/\p{L}/u.test(address) ||
+      /^(.)\1+$/.test(address.replace(/\s/g, '')))
+    errors.push('Enter a full service address with house number and street name.');
+}
+if (typeof lead.description === 'string' && lead.description.trim()) {
+  const description = lead.description.trim();
+  if (description.length < 10 || description.split(/\s+/).length < 2 ||
+      !/\p{L}/u.test(description) || /^(.)\1+$/.test(description.replace(/\s/g, '')))
+    errors.push('Describe the problem in at least 10 characters.');
+}
 const email = typeof lead.email === 'string' ? lead.email.trim() : '';
-if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) errors.push('valid email required');
+if (email.length > 254 || email.split('@')[0].length > 64 ||
+    !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/.test(email))
+  errors.push('Enter a valid email address.');
+const isFakeDigits = digits => {
+  if (/^(\d)\1+$/.test(digits) || new Set(digits).size <= 2) return true;
+  for (let period = 1; period <= 3; period++) {
+    let repeated = true;
+    for (let i = period; i < digits.length; i++)
+      if (digits[i] !== digits[i - period]) { repeated = false; break; }
+    if (repeated) return true;
+  }
+  const core = digits.length === 11 && digits[0] === '1' ? digits.slice(1) : digits;
+  let asc = true, desc = true;
+  for (let j = 1; j < core.length; j++) {
+    const diff = Number(core[j]) - Number(core[j - 1]);
+    if (diff !== 1 && !(core[j - 1] === '9' && core[j] === '0')) asc = false;
+    if (diff !== -1 && !(core[j - 1] === '0' && core[j] === '9')) desc = false;
+  }
+  return asc || desc;
+};
 const phone = typeof lead.phone === 'string'
   ? lead.phone.trim().replace(/(?:ext\.?|x)\s*\d{1,6}$/i, '').trim() : '';
 const digits = phone.replace(/\D/g, '');
-if (!/^\+?[\d\s().-]+$/.test(phone) || digits.length < 10 || digits.length > 15)
-  errors.push('valid phone required (10-15 digits)');
+const international = phone[0] === '+';
+let nanp = null, phoneOk = /^\+?[\d\s().-]+$/.test(phone) &&
+  digits.length >= 10 && digits.length <= 15 && !isFakeDigits(digits) &&
+  !(international && digits[0] === '0');
+if (phoneOk && international && digits[0] === '1') {
+  if (digits.length !== 11) phoneOk = false; else nanp = digits.slice(1);
+} else if (phoneOk && !international) {
+  if (digits.length === 10) nanp = digits;
+  else if (digits.length === 11 && digits[0] === '1') nanp = digits.slice(1);
+  else phoneOk = false;
+}
+if (nanp && (!/^[2-9]/.test(nanp) || !/^[2-9]/.test(nanp.slice(3)) || nanp.slice(1, 3) === '11'))
+  phoneOk = false;
+if (!phoneOk)
+  errors.push('Enter a real phone number with country code, for example +1 415 867 2233.');
 const service = typeof lead.service === 'string' ? lead.service.trim().toLowerCase() : '';
 if (lead.service != null && typeof lead.service !== 'string') errors.push('service must be a string');
 else if (service && !Object.prototype.hasOwnProperty.call(CATALOG, service)) errors.push('unknown service');
 if (lead.zone != null && typeof lead.zone !== 'string') errors.push('zone must be a string');
+else if (typeof lead.zone === 'string' && lead.zone.trim() &&
+         !['central','north','south'].includes(lead.zone.trim().toLowerCase()))
+  errors.push('zone must be central, north or south.');
 if (lead.preferredWindow != null && typeof lead.preferredWindow !== 'string')
   errors.push('preferredWindow must be a string');
 const clean = { ...lead, service: service || undefined,
