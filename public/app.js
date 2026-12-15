@@ -13,7 +13,17 @@ const serviceIcons = {
 };
 const fallbackIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7"/><path d="M6.5 9.5V20h11V9.5"/><path d="M10 20v-6h4v6"/></svg>';
 let token = sessionStorage.getItem('fixflow-token') || '';
-let user = null, jobs = [], services = [], bookingKey = crypto.randomUUID(), toastTimer;
+// First-paint seed matching the static cards in index.html, so the booking
+// summary works instantly. loadServices() refreshes from the API (the source
+// of truth) in the background; a slow or failed API never blanks the page.
+let services = [
+  { id:'plumbing', label:'Plumbing', startingPrice:182.70, slaHours:24 },
+  { id:'hvac', label:'HVAC', startingPrice:208.95, slaHours:24 },
+  { id:'electrical', label:'Electrical', startingPrice:199.50, slaHours:24 },
+  { id:'cleaning', label:'Cleaning', startingPrice:98.70, slaHours:72 },
+  { id:'handyman', label:'Handyman', startingPrice:130.20, slaHours:72 }
+];
+let user = null, jobs = [], bookingKey = crypto.randomUUID(), toastTimer;
 
 function toast(message, isError = false) {
   const el = $('#toast');
@@ -60,11 +70,9 @@ function updateBookingSummary() {
     card.setAttribute('aria-current', selected ? 'true' : 'false');
   });
 }
-async function loadServices() {
-  try {
-    const data = await api('/api/public/services');
-    services = data.services || [];
-    $('#serviceGrid').innerHTML = services.map(s => `<article class="service-card" data-service-card="${esc(s.id)}">
+function renderServices() {
+  const current = $('#serviceSelect').value;
+  $('#serviceGrid').innerHTML = services.map(s => `<article class="service-card" data-service-card="${esc(s.id)}">
       <span class="selected-tag">Selected</span>
       <div class="service-icon">${serviceIcons[s.id] || fallbackIcon}</div>
       <h3>${esc(s.label)}</h3>
@@ -72,16 +80,25 @@ async function loadServices() {
       <div class="service-meta"><div class="price">${money(s.startingPrice)}<span>starting estimate</span></div><span class="sla">${esc(s.slaHours)}h SLA</span></div>
       <a class="btn btn-light btn-small" href="#book" data-service="${esc(s.id)}">Book ${esc(s.label)} <span aria-hidden="true">→</span></a>
     </article>`).join('');
-    $('#serviceSelect').innerHTML = services.map(s => `<option value="${esc(s.id)}">${esc(s.label)} · from ${money(s.startingPrice)}</option>`).join('');
-    $$('[data-service]').forEach(a => a.addEventListener('click', () => {
-      $('#serviceSelect').value = a.dataset.service;
-      updateBookingSummary();
-      toast(`${a.textContent.replace('→', '').trim()} selected. Complete the form to confirm.`);
-    }));
+  $('#serviceSelect').innerHTML = services.map(s => `<option value="${esc(s.id)}">${esc(s.label)} · from ${money(s.startingPrice)}</option>`).join('');
+  if (services.some(s => s.id === current)) $('#serviceSelect').value = current;
+  $$('[data-service]').forEach(a => a.addEventListener('click', () => {
+    $('#serviceSelect').value = a.dataset.service;
     updateBookingSummary();
-  } catch (e) {
-    $('#serviceGrid').innerHTML = `<div class="empty"><strong>Services could not load.</strong>${esc(e.message)}<br><button class="btn btn-light btn-small" type="button" onclick="location.reload()">Try again</button></div>`;
-  }
+    toast(`${a.textContent.replace('→', '').trim()} selected. Complete the form to confirm.`);
+  }));
+  updateBookingSummary();
+}
+async function loadServices() {
+  // Background refresh only: the seeded cards are already on screen, so a
+  // serverless cold start here no longer blocks or blanks the page.
+  try {
+    const data = await api('/api/public/services');
+    if (Array.isArray(data.services) && data.services.length) {
+      services = data.services;
+      renderServices();
+    }
+  } catch (_) { /* keep the seeded services; booking still validates server-side */ }
 }
 $('#serviceSelect').addEventListener('change', updateBookingSummary);
 $('#zoneSelect').addEventListener('change', updateBookingSummary);
@@ -333,5 +350,6 @@ function initChrome() {
   revealItems.forEach(el => observer.observe(el));
 }
 initChrome();
+renderServices();
 loadServices();
 restoreSession();

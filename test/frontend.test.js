@@ -73,3 +73,28 @@ test('public booking rejects fake phone and junk data with 422', async () => {
   const appJs = await (await fetch(base + '/app.js')).text();
   assert.match(appJs, /HomeServicesEngine\.validateLead/);
 });
+
+test('first paint needs no API: seeded services match the catalog', async () => {
+  const { CATALOG, priceJob } = require('../engine.js');
+  const home = await (await fetch(base + '/')).text();
+  assert.doesNotMatch(home, /class="skeleton"/);
+  for (const [id, c] of Object.entries(CATALOG)) {
+    const price = '$' + priceJob(id, 1, [], 0, 0.05).total.toFixed(2);
+    assert.ok(home.includes(`data-service-card="${id}"`), id + ' card seeded');
+    assert.ok(home.includes(price), id + ' seed price ' + price);
+    assert.ok(home.includes(`<option value="${id}">`), id + ' option seeded');
+  }
+  // Versioned assets so immutable caching never serves a stale UI.
+  assert.match(home, /\/app\.css\?v=\d+/);
+  assert.match(home, /\/app\.js\?v=\d+/);
+  assert.match(home, /\/engine\.js\?v=\d+/);
+  const css = await fetch(base + '/app.css?v=3');
+  assert.match(css.headers.get('cache-control'), /immutable/);
+});
+test('vercel serves engine.js from CDN, not the serverless function', () => {
+  const v = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8'));
+  assert.match(v.buildCommand, /cp engine\.js public\/engine\.js/);
+  assert.ok(!v.rewrites.some(r => r.source === '/engine.js'));
+  const rule = v.headers.find(h => h.source.includes('engine.js'));
+  assert.match(rule.headers[0].value, /immutable/);
+});

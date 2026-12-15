@@ -195,7 +195,11 @@ function createApp({ db, cfg, service, log }) {
         const [file, type] = staticFiles[p];
         const full = path.join(__dirname, '..', file);
         if (fs.existsSync(full)) {
-          res.writeHead(200, { 'Content-Type': type });
+          // Versioned assets (?v= in index.html) may cache hard; HTML must
+          // revalidate so a new deploy is picked up immediately.
+          const cache = type.startsWith('text/html')
+            ? 'no-cache' : 'public, max-age=31536000, immutable';
+          res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
           return res.end(fs.readFileSync(full));
         }
       }
