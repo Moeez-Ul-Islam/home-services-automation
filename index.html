@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home Services Job-to-Invoice Automation</title>
+<style>
+:root{--ink:#12303a;--muted:#5b7280;--teal:#0e7c86;--mint:#e6f5f3;--line:#d9e7e9;--amber:#b7791f;--red:#b42318;--green:#12733f}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:linear-gradient(180deg,#f4fbfa,#fff 420px)}
+.wrap{max-width:1180px;margin:auto;padding:28px 20px 60px}
+.badge{display:inline-block;background:var(--mint);color:var(--teal);font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:6px 10px;border-radius:999px}
+h1{font-size:clamp(28px,4vw,44px);margin:12px 0 8px;line-height:1.1}.sub{color:var(--muted);max-width:780px;font-size:17px;line-height:1.55}
+.pipe{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:22px 0}
+.step{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-weight:650;box-shadow:0 4px 16px rgba(18,48,58,.05)}
+.arrow{color:var(--teal);font-weight:800}
+.grid{display:grid;grid-template-columns:380px 1fr;gap:18px}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 8px 28px rgba(18,48,58,.06)}
+.card h2{margin:0 0 12px;font-size:18px}label{display:block;font-size:13px;font-weight:650;color:var(--muted);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fbfdfd}
+button{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:700;cursor:pointer;background:var(--teal);color:#fff}
+button.ghost{background:#fff;color:var(--teal);border:1px solid var(--teal)}button.small{padding:7px 10px;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}@media(max-width:700px){.metrics{grid-template-columns:repeat(2,1fr)}}
+.metric{background:var(--mint);border-radius:14px;padding:14px}.metric b{font-size:26px;display:block}.metric span{color:var(--muted);font-size:13px;font-weight:650}
+.job{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;background:#fbfdfd}
+.jobtop{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.pill{font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:var(--mint);color:var(--teal)}
+.pill.emergency{background:#fdecea;color:var(--red)}.pill.high{background:#fff4e0;color:var(--amber)}.pill.paid{background:#e7f6ec;color:var(--green)}
+.meta{color:var(--muted);font-size:14px;line-height:1.55;margin-top:6px}
+.log{background:#0d2b33;color:#d7f0ec;border-radius:14px;padding:14px;height:300px;overflow:auto;font:13px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.empty{color:var(--muted);padding:18px;text-align:center;border:1px dashed var(--line);border-radius:14px}
+.note{color:var(--muted);font-size:14px;line-height:1.6;margin-top:18px}code{background:var(--mint);padding:2px 6px;border-radius:6px}
+</style></head><body><div class="wrap">
+<span class="badge">n8n Automation Demo</span>
+<h1>Home Services: Lead to Job to Invoice</h1>
+<p class="sub">A customer requests a service. The workflow qualifies the lead, assigns the right technician, schedules the job, and after completion generates the invoice. Duplicate requests never create duplicate jobs or invoices.</p>
+<div class="pipe"><span class="step">Lead webhook</span><span class="arrow">→</span><span class="step">Validate + classify</span><span class="arrow">→</span><span class="step">Assign technician</span><span class="arrow">→</span><span class="step">Schedule + notify</span><span class="arrow">→</span><span class="step">Complete job</span><span class="arrow">→</span><span class="step">Invoice + payment</span><span class="arrow">→</span><span class="step">Review request</span></div>
+
+<div class="metrics">
+<div class="metric"><b id="mJobs">0</b><span>Jobs created</span></div>
+<div class="metric"><b id="mDup">0</b><span>Duplicates blocked</span></div>
+<div class="metric"><b id="mInv">0</b><span>Invoices</span></div>
+<div class="metric"><b id="mDlq">0</b><span>In dead letter queue</span></div>
+</div>
+
+<div class="grid">
+<section class="card"><h2>New service request</h2>
+<label>Customer</label><input id="customer" value="Jane Smith">
+<label>Email</label><input id="email" value="jane@example.com">
+<label>Phone</label><input id="phone" value="+1 555 010 2233">
+<label>Service address</label><input id="address" value="12 Oak Street">
+<label>Service</label><select id="service"><option>plumbing</option><option>hvac</option><option>electrical</option><option>cleaning</option><option>handyman</option></select>
+<label>Zone</label><select id="zone"><option>north</option><option>central</option><option>south</option></select>
+<label>Preferred window</label><input id="window" value="Tomorrow 9-11 AM">
+<label>Description</label><textarea id="desc" rows="3">Kitchen sink leak under the cabinet, water pooling</textarea>
+<label>Notification provider</label><select id="provider"><option value="healthy">Healthy</option><option value="flaky">Flaky (fails twice)</option><option value="down">Down</option></select>
+<div class="row"><button id="submit">Submit request</button><button class="ghost" id="resend">Resend same request</button></div>
+<div class="row"><button class="ghost" id="batch">Add 5 sample leads</button><button class="ghost" id="flush">Flush notifications</button><button class="ghost" id="replay">Replay DLQ</button></div>
+<p class="note">Try it: submit, then <b>Resend same request</b>. The duplicate is blocked and the same job returns. Set provider to <b>Down</b>, flush, then <b>Healthy + Replay DLQ</b>.</p>
+</section>
+<section>
+<div class="card"><h2>Jobs</h2><div id="jobs"><div class="empty">No jobs yet. Submit a service request.</div></div></div>
+<div class="card" style="margin-top:18px"><h2>Workflow audit log</h2><div class="log" id="log"></div></div>
+</section></div>
+<p class="note">Production notes: pricing comes from the server-side catalog, never the client. Invoices over $500 or discounts over 15% wait for human approval. Notifications batch in groups of 5, retry with exponential backoff, and park in a dead letter queue instead of being lost. Demo data only. Delivery provider is simulated.</p>
+</div>
+<script src="engine.js"></script>
+<script>
+let providerMode='healthy', flakyCount=0, lastPayload=null, seq=0;
+const engine=new HomeServicesEngine.Engine({sender:(n,a)=>{
+  if(providerMode==='down') return false;
+  if(providerMode==='flaky') return a>=3;
+  return true;
+}});
+const $=id=>document.getElementById(id);
+function render(){
+  $('mJobs').textContent=engine.jobs.length;
+  $('mDup').textContent=engine.stats.duplicatesBlocked;
+  $('mInv').textContent=engine.invoices.length;
+  $('mDlq').textContent=engine.dlq.length;
+  $('log').textContent=engine.events.map(e=>'['+e.type+'] '+e.message).join('\n');
+  $('log').scrollTop=$('log').scrollHeight;
+  if(!engine.jobs.length) return;
+  $('jobs').innerHTML=engine.jobs.slice().reverse().map(j=>{
+    const inv=j.invoice;
+    let actions='';
+    if(j.status==='SCHEDULED') actions='<button class="small" onclick="act(\''+j.id+'\',\'DISPATCHED\')">Dispatch</button>';
+    if(j.status==='DISPATCHED') actions='<button class="small" onclick="act(\''+j.id+'\',\'IN_PROGRESS\')">Start work</button>';
+    if(j.status==='IN_PROGRESS') actions='<button class="small" onclick="completeJob(\''+j.id+'\')">Complete + invoice</button>';
+    if(inv&&inv.status==='PENDING_APPROVAL') actions='<button class="small" onclick="approve(\''+j.id+'\')">Approve invoice $'+inv.totals.total.toFixed(2)+'</button>';
+    else if(j.status==='INVOICED') actions='<button class="small" onclick="pay(\''+j.id+'\')">Mark paid</button>';
+    return '<div class="job"><div class="jobtop"><b>'+j.id+' · '+HomeServicesEngine.CATALOG[j.service].label+'</b>'+
+      '<span><span class="pill '+j.urgency+'">'+j.urgency+'</span> <span class="pill '+(j.status==='PAID'?'paid':'')+'">'+j.status+'</span></span></div>'+
+      '<div class="meta">'+j.customer+' · '+j.address+' ('+j.zone+')<br>'+j.description+'<br>'+
+      'Technician: <b>'+(j.technician?j.technician.name:'unassigned')+'</b> · Window: '+j.preferredWindow+' · SLA '+j.slaHours+'h · Lead score '+j.score+'<br>'+
+      'Estimate: $'+j.estimate.total.toFixed(2)+(inv?' · Invoice <b>'+inv.number+'</b> $'+inv.totals.total.toFixed(2)+' ('+inv.status+')':'')+
+      '</div><div class="row">'+actions+'</div></div>';
+  }).join('');
+}
+function formLead(){return{customer:$('customer').value,email:$('email').value,phone:$('phone').value,
+  address:$('address').value,service:$('service').value,zone:$('zone').value,
+  preferredWindow:$('window').value,description:$('desc').value};}
+function submit(lead,key){try{engine.submitLead(lead,key);}catch(e){engine.log('error',e.message);}render();}
+$('submit').onclick=()=>{seq++;lastPayload={lead:formLead(),key:'lead-demo-'+Date.now()+'-'+seq};submit(lastPayload.lead,lastPayload.key);};
+$('resend').onclick=()=>{if(lastPayload)submit(lastPayload.lead,lastPayload.key);};
+$('batch').onclick=()=>{const s=[['plumbing','Burst pipe flooding basement emergency','north'],
+ ['hvac','AC not working, house is hot','central'],['electrical','Breaker keeps tripping, sparking outlet','south'],
+ ['cleaning','Deep clean before guests arrive','central'],['handyman','Mount TV and fix door hinge','north']];
+ s.forEach((x,i)=>{seq++;submit({customer:'Customer '+(seq),email:'customer'+seq+'@example.com',
+   phone:'+1 555 020 10'+seq,address:(20+seq)+' Maple Ave',service:x[0],zone:x[2],
+   preferredWindow:'Today',description:x[1]},'lead-sample-'+Date.now()+'-'+seq);});};
+$('provider').onchange=e=>providerMode=e.target.value;
+$('flush').onclick=()=>{engine.flushNotifications('manual flush');render();};
+$('replay').onclick=()=>{engine.replayDlq();render();};
+window.act=(id,to)=>{try{engine.advance(id,to);}catch(e){engine.log('error',e.message);}render();};
+window.completeJob=id=>{try{engine.advance(id,'COMPLETED');
+  engine.completeAndInvoice(id,{laborHours:2,parts:[{name:'Parts',qty:1,unitPrice:45}]});}catch(e){engine.log('error',e.message);}render();};
+window.approve=id=>{engine.approveInvoice(id);render();};
+window.pay=id=>{engine.markPaid(id);render();};
+engine.log('ready','Workflow ready. Submit a service request to begin.');
+render();
+</script></body></html>
