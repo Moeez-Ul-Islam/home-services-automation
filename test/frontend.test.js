@@ -109,3 +109,41 @@ test('vercel serves engine.js from CDN, not the serverless function', () => {
   const rule = v.headers.find(h => h.source.includes('engine.js'));
   assert.match(rule.headers[0].value, /immutable/);
 });
+
+test('dashboard is one request and admin token survives a fresh ephemeral DB', async () => {
+  // Simulate two serverless instances with separate empty databases sharing
+  // only env secrets: login on instance A, dashboard on instance B must not
+  // say "Authentication required" (the live bug: 0 jobs + auth error).
+  const mk = async name => {
+    const cfg = loadConfig({ NODE_ENV: 'test', DB_PATH: path.join(tmp, name),
+      SESSION_SECRET: 'shared-session-secret-at-least-32-chars',
+      ADMIN_EMAIL: 'boss@example.com', ADMIN_PASSWORD: 'boss-password-123' });
+    const d = openDb(cfg.dbPath);
+    const srv = createApp({ db: d, cfg, service: new Service(d, cfg, async () => true), log: () => {} });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    return { srv, d, url: 'http://127.0.0.1:' + srv.address().port };
+  };
+  const a = await mk('inst-a.db'), b = await mk('inst-b.db');
+  try {
+    const login = await fetch(a.url + '/api/auth/login', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'boss@example.com', password: 'boss-password-123' }) });
+    assert.strictEqual(login.status, 200);
+    const { token } = await login.json();
+    const dash = await fetch(b.url + '/api/dashboard',
+      { headers: { Authorization: 'Bearer ' + token } });
+    assert.strictEqual(dash.status, 200);
+    const json = await dash.json();
+    assert.ok(Array.isArray(json.jobs));
+    assert.strictEqual(typeof json.stats.jobs, 'number');
+    // Frontend must use the single dashboard endpoint, not parallel calls,
+    // and must clear the status filter after invoice generation.
+    const appJs = await (await fetch(base + '/app.js')).text();
+    assert.match(appJs, /api\('\/api\/dashboard'\)/);
+    assert.doesNotMatch(appJs, /Promise\.all\(\[\s*user\.role/);
+    assert.match(appJs, /Invoice generated\.'\);\s*\n\s*\$\('#statusFilter'\)\.value = '';/);
+  } finally {
+    await new Promise(r => a.srv.close(r)); a.d.close();
+    await new Promise(r => b.srv.close(r)); b.d.close();
+  }
+});

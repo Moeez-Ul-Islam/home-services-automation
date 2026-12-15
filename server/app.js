@@ -28,10 +28,14 @@ const DUMMY_HASH = hashPassword('dummy-password-for-timing');
 function createApp({ db, cfg, service, log }) {
   log = log || ((level, msg, meta) => console.log(JSON.stringify({ level, msg, ...meta, at: new Date().toISOString() })));
 
-  // First-boot admin bootstrap (idempotent).
+  // First-boot admin bootstrap (idempotent). Deterministic id: on ephemeral
+  // serverless storage every cold instance recreates this admin, and a random
+  // id would make login tokens unverifiable on the next instance.
+  const bootstrapAdmin = { id: 'usr-admin-' + crypto.createHash('sha256')
+    .update(cfg.adminEmail).digest('hex').slice(0, 24), email: cfg.adminEmail };
   if (!db.prepare('SELECT id FROM users WHERE email=?').get(cfg.adminEmail)) {
     db.prepare('INSERT INTO users(id,email,password_hash,role,technician_id,created_at) VALUES (?,?,?,?,NULL,?)')
-      .run('usr-' + crypto.randomUUID(), cfg.adminEmail, hashPassword(cfg.adminPassword), 'admin', new Date().toISOString());
+      .run(bootstrapAdmin.id, cfg.adminEmail, hashPassword(cfg.adminPassword), 'admin', new Date().toISOString());
     log('info', 'admin_bootstrapped', { email: cfg.adminEmail });
   }
 
@@ -101,7 +105,7 @@ function createApp({ db, cfg, service, log }) {
   }
   function authUser(req) {
     const m = /^Bearer\s+(.+)$/.exec(req.headers.authorization || '');
-    return m ? verifyToken(cfg.sessionSecret, m[1], db) : null;
+    return m ? verifyToken(cfg.sessionSecret, m[1], db, bootstrapAdmin) : null;
   }
   function requireRole(user, roles) {
     if (!user) throw err(401, 'Authentication required.');
@@ -318,6 +322,19 @@ function createApp({ db, cfg, service, log }) {
                  body.role === 'technician' ? body.technicianId : null, new Date().toISOString());
         } catch (e) { if (/UNIQUE/.test(e.message)) throw err(409, 'User already exists.'); throw e; }
         return sendJson(res, 201, { email, role: body.role });
+      }
+      /* One request for the whole dashboard. Firing /api/stats and /api/jobs
+         in parallel can land on two different ephemeral serverless instances
+         with two different empty databases, so the dashboard showed 0 jobs
+         and "Authentication required" even though the booking had just
+         succeeded. Stats and jobs must come from the same instance. */
+      if (req.method === 'GET' && p === '/api/dashboard') {
+        requireRole(user, ['admin', 'dispatcher', 'technician']);
+        const rows = user.role === 'technician'
+          ? db.prepare('SELECT * FROM jobs WHERE technician_id=? ORDER BY created_at DESC LIMIT 200').all(user.technicianId)
+          : db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200').all();
+        return sendJson(res, 200, { stats: user.role === 'technician' ? null : service.stats(),
+          jobs: rows.map(r => service.jobView(r)) });
       }
       if (req.method === 'GET' && p === '/api/jobs') {
         requireRole(user, ['admin', 'dispatcher', 'technician']);

@@ -28,7 +28,7 @@ function signToken(secret, user, ttlSec) {
   const sig = crypto.createHmac('sha256', secret).update(header + '.' + payload).digest('base64url');
   return header + '.' + payload + '.' + sig;
 }
-function verifyToken(secret, token, db) {
+function verifyToken(secret, token, db, bootstrapAdmin) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) return null;
   const expected = crypto.createHmac('sha256', secret).update(parts[0] + '.' + parts[1]).digest();
@@ -39,7 +39,21 @@ function verifyToken(secret, token, db) {
   if (db) {
     if (db.prepare('SELECT jti FROM revoked_tokens WHERE jti=?').get(payload.jti)) return null;
     const u = db.prepare('SELECT id,email,role,technician_id FROM users WHERE id=?').get(payload.sub);
-    if (!u) return null; // deleted user: token dies with the account
+    if (!u) {
+      /* Ephemeral serverless instances each bootstrap the env admin into a
+         fresh DB. The bootstrap admin has a deterministic id (see app.js),
+         so a token minted on one instance must still verify on another
+         instance whose DB was just recreated, otherwise the dashboard shows
+         "Authentication required" right after a successful login. Only the
+         exact env-admin identity gets this fallback; deleted regular users
+         still die with their account. */
+      if (bootstrapAdmin && payload.sub === bootstrapAdmin.id
+          && payload.email === bootstrapAdmin.email) {
+        payload.role = 'admin'; payload.technicianId = null;
+        return payload;
+      }
+      return null;
+    }
     payload.email = u.email; payload.role = u.role; payload.technicianId = u.technician_id || null;
   }
   return payload;

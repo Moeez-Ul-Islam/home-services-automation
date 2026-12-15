@@ -163,7 +163,7 @@ $('#bookingForm').addEventListener('submit', async event => {
     updateBookingSummary();
     success.scrollIntoView({behavior:'smooth', block:'nearest'});
     toast(data.duplicate ? 'Original booking returned. No duplicate created.' : 'Booking scheduled successfully.');
-    if (user) refreshDashboard();
+    if (user) { $('#statusFilter').value = ''; $('#searchInput').value = ''; refreshDashboard(); }
   } catch (e) {
     error.textContent = e.message;
     toast(e.message, true);
@@ -219,11 +219,11 @@ async function refreshDashboard() {
   const refreshBtn = $('#refreshBtn');
   setLoading(refreshBtn, true, 'Refreshing...');
   try {
-    const [stats, jobData] = await Promise.all([
-      user.role === 'technician' ? Promise.resolve(null) : api('/api/stats'),
-      api('/api/jobs')
-    ]);
-    jobs = jobData.jobs;
+    // Single dashboard request: parallel stats+jobs calls can hit different
+    // ephemeral serverless instances and show 0 jobs / auth errors.
+    const dash = await api('/api/dashboard');
+    const stats = dash.stats;
+    jobs = dash.jobs;
     const values = stats || {jobs:jobs.length,openJobs:jobs.filter(j=>!['PAID','CANCELLED'].includes(j.status)).length,
       invoices:jobs.filter(j=>j.invoice).length,queued:0,dlq:0,pendingApproval:jobs.filter(j=>j.invoice?.status==='PENDING_APPROVAL').length};
     $('#stats').innerHTML = [['Total jobs',values.jobs],['Open jobs',values.openJobs],['Invoices',values.invoices],
@@ -281,6 +281,9 @@ async function action(path, body, message, button) {
   try {
     await api(path, {method:'POST', body:JSON.stringify(body)});
     toast(message);
+    // The job just changed status (e.g. COMPLETED -> INVOICED); a leftover
+    // status filter would hide the result the user is looking for.
+    $('#statusFilter').value = ''; $('#searchInput').value = '';
     await refreshDashboard();
   } catch (e) {
     toast(e.message, true);
@@ -326,7 +329,9 @@ function showJob(id, invoiceMode=false) {
     try {
       await api(`/api/jobs/${id}/complete-invoice`, {method:'POST', body:JSON.stringify({
         laborHours:Number(f.laborHours),discountPct:Number(f.discountPct||0),parts})});
-      $('#jobDialog').close(); toast('Invoice generated.'); await refreshDashboard();
+      $('#jobDialog').close(); toast('Invoice generated.');
+      $('#statusFilter').value = ''; $('#searchInput').value = '';
+      await refreshDashboard();
     } catch (err) {
       $('#invoiceError').textContent = err.message;
       setLoading(btn, false);
