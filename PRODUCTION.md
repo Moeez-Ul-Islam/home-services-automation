@@ -1,0 +1,73 @@
+# Production runbook
+
+## What "production ready" means here
+
+| Layer | Implementation |
+|---|---|
+| Backend | Zero-dependency Node 24 HTTP API (`server/`), structured JSON logs, request IDs, graceful SIGTERM shutdown |
+| Database | SQLite in WAL mode with foreign keys, versioned migrations, `UNIQUE(idempotency_key)` and `UNIQUE(invoices.job_id)` making dedupe race-proof. `db/schema.postgres.sql` is the same schema for multi-instance Postgres |
+| Auth | scrypt password hashes, HS256 bearer tokens (8h), server-side revocation on logout, roles: admin / dispatcher / technician (own jobs only) / viewer. Webhook intake needs `X-Api-Key` |
+| Hardening | Fail-closed config (weak secrets refuse startup), rate limits (login 10/min, leads 60/min, global 300/min per IP), 64 KB body cap, security headers, CORS allowlist, no stack traces to clients |
+| Delivery | Transactional outbox table. Worker flushes batches of 5, per-item delivery, exponential backoff with jitter, DLQ after 3 attempts, admin replay. Real email via Resend when configured |
+| Deployment | `Dockerfile` (non-root, read-only rootfs via compose, healthcheck, `/data` volume), `docker-compose.yml` with optional n8n profile, GitHub Actions CI (31 tests + production boot smoke) |
+
+## Run it
+
+```bash
+cp .env.example .env   # fill SESSION_SECRET, WEBHOOK_API_KEY, ADMIN_*
+docker compose up -d --build
+curl http://localhost:8080/health
+```
+
+Without Docker: `npm start` (Node >= 22.5). Tests: `npm test` (20 engine + 11 API).
+
+First boot creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. Create
+dispatcher/technician users with `POST /api/users` as admin. Rotate the
+admin password after first login by creating a new admin and deleting the
+bootstrap one from the database.
+
+## API quick reference
+
+- `POST /api/leads` — headers `X-Api-Key`, `Idempotency-Key`. Same key + same
+  payload returns the existing job; same key + different payload is `409`.
+- `POST /api/auth/login` → bearer token. `POST /api/auth/logout` revokes it.
+- `GET /api/jobs`, `GET /api/jobs/:id`
+- `POST /api/jobs/:id/advance` `{to}` — state machine enforced server-side.
+- `POST /api/jobs/:id/complete-invoice` `{laborHours, parts, discountPct}` —
+  totals recomputed from the catalog; retry returns the same invoice.
+  Total >= $500 or discount > 15% waits for `POST /api/jobs/:id/approve-invoice`.
+- `POST /api/jobs/:id/mark-paid`
+- `POST /api/outbox/flush`, `POST /api/outbox/replay-dlq`, `GET /api/stats`, `GET /api/audit`
+
+## n8n in production
+
+Import `n8n-workflow.json`, then point its intake at this backend instead of
+static data: HTTP Request node to `POST http://app:8080/api/leads` with
+`X-Api-Key` and a stable `Idempotency-Key` per form submission. The backend
+owns dedupe, pricing, state and the outbox; n8n owns triggers and channels.
+
+## Backups
+
+SQLite file lives on the `app-data` volume. Snapshot it with
+`sqlite3 /data/home-services.db ".backup /backup.db"` (WAL-safe) on a cron,
+or copy the volume. Test restores before you need them.
+
+## Honest blockers before real customers
+
+1. **Hosting account.** The app is deploy-ready (Docker) but not deployed:
+   it needs a host that runs containers with a persistent volume
+   (Render, Railway, Fly.io, or any VPS). Serverless-only hosts do not fit
+   the SQLite file; use the Postgres schema there instead.
+2. **Real email.** Delivery is simulated until a Resend account, API key and
+   verified sender domain exist. `/health` reports `deliveryMode` honestly,
+   and `REQUIRE_REAL_DELIVERY=true` makes startup fail without it.
+   SMS (Twilio) is the same one-node swap in `server/sender.js`.
+3. **Payments.** `mark-paid` is manual. Stripe Checkout + webhook should
+   drive it, with the webhook verified by signature and idempotent on the
+   invoice number.
+4. **Domain + TLS.** Put the container behind a reverse proxy / platform TLS
+   and set `TRUST_PROXY=true` so rate limiting sees real client IPs.
+5. **Price book and tax.** Catalog prices and flat 5% tax are demo values.
+   Real tax rules and per-company price books plug into `priceJob`.
+6. **Classifier.** Deterministic JavaScript by design (validator/fallback).
+   An LLM can fill the classify slot; its output must pass this validation.

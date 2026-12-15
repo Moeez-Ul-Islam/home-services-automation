@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Engine + API tests
+        run: npm test
+      - name: Production boot smoke (fail-closed config, health)
+        env:
+          NODE_ENV: production
+          SESSION_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
+          WEBHOOK_API_KEY: ci-webhook-key-ci-webhook-key
+          ADMIN_EMAIL: admin@example.com
+          ADMIN_PASSWORD: ci-admin-password-123
+          DB_PATH: /tmp/ci.db
+          PORT: 18080
+        run: |
+          node server/index.js & echo $! > /tmp/app.pid
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:18080/health && break || sleep 0.5; done
+          curl -sf http://127.0.0.1:18080/ready
+          kill "$(cat /tmp/app.pid)"

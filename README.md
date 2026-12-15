@@ -42,6 +42,10 @@ job, and after completion generates and sends the invoice.
 | `engine.js` | Same logic as a tested JavaScript engine (browser + Node) |
 | `engine.test.js` | 20 tests: dedupe, conflict, assignment, state machine, approval, batching, retries, DLQ |
 | `index.html` | Interactive dashboard demo using `engine.js` |
+| `server/` | Production backend: API, auth, database, outbox worker |
+| `test/production.test.js` | API integration tests (auth, RBAC, idempotency, DLQ, persistence) |
+| `Dockerfile`, `docker-compose.yml` | Production deployment |
+| `PRODUCTION.md` | Runbook, API reference, blockers |
 
 ## Run the tests
 
@@ -72,17 +76,32 @@ Send it again and the same job returns with `duplicate: true`. Complete the
 job through the `home-services-complete` webhook with labor hours and parts,
 and the invoice is calculated, gated if high value, and queued for delivery.
 
-## Honest limits of this demo
+## Production backend
 
-- Sample data. Delivery provider is simulated. In production the delivery
-  Code node becomes a real email/SMS/HTTP node with the same retry settings.
+The demo above is sample data in the browser. The production system is in
+`server/`: a zero-dependency Node API with a real database (SQLite WAL,
+Postgres schema included), scrypt + bearer-token auth with roles
+(admin/dispatcher/technician/viewer), API-key webhook intake, a transactional
+outbox worker with batching, backoff and DLQ replay, rate limiting, and
+fail-closed configuration. Docker + compose + CI included.
+
+```bash
+npm test          # 20 engine tests + 11 API integration tests
+cp .env.example .env && docker compose up -d --build
+```
+
+Full runbook, API reference and honest blockers: [PRODUCTION.md](PRODUCTION.md).
+
+## Honest limits
+
+- Delivery is simulated until a Resend key and verified sender domain are
+  configured. `/health` reports the mode; it is never silently claimed sent.
 - Classifier is deterministic JavaScript so it runs with no API key. An LLM
   can fill the same slot, with this code verifying its output.
-- Idempotency store and queue use n8n static data. Production moves them to
-  Postgres: `UNIQUE` on `idempotency_key` for race-proof dedupe, queue
-  claimed with `SELECT ... FOR UPDATE SKIP LOCKED`.
-- Flat 5% tax and a fixed price catalog in the demo. Real tax rules and
-  price books plug into the same nodes.
+- The n8n workflow JSON on its own uses static data. In production it calls
+  this backend, which owns dedupe, pricing, state and the outbox.
+- Flat 5% tax and a fixed price catalog. Real tax rules and price books plug
+  into the same pricing function.
 
 ## Stack
 
