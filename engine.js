@@ -45,10 +45,23 @@
   }
   function round2(n) { return Math.round(n * 100) / 100; }
   function normPhone(p) { return String(p || '').replace(/[^\d+]/g, ''); }
+  /* Own-property check: 'constructor'/'__proto__' must never pass as a
+     service just because they exist on Object.prototype. */
+  function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function normService(s) { return typeof s === 'string' ? s.trim().toLowerCase() : ''; }
+  function normText(s) { return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  /* '12  Oak St.' and '12 Oak St' are the same house for dedupe. */
+  function normAddress(s) { return normText(s).replace(/[.,#]/g, '').replace(/\s+/g, ' ').trim(); }
+  /* Transitions a human/API may request directly. NEW/QUALIFIED/SCHEDULED
+     are system steps; INVOICED/PAID only happen through invoice/payment
+     flows, never by advancing past them. */
+  var MANUAL_TRANSITIONS = ['DISPATCHED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
 
   function classify(lead) {
+    lead = lead && typeof lead === 'object' ? lead : {};
     var text = (String(lead.service || '') + ' ' + String(lead.description || '')).toLowerCase();
-    var service = CATALOG[lead.service] ? lead.service : null;
+    var wanted = normService(lead.service);
+    var service = hasOwn(CATALOG, wanted) ? wanted : null;
     if (!service) {
       if (/plumb|pipe|drain|leak|water heater|toilet/.test(text)) service = 'plumbing';
       else if (/hvac|ac |air condition|furnace|heat|cooling/.test(text)) service = 'hvac';
@@ -68,44 +81,89 @@
              slaHours: urgency === 'emergency' ? 2 : urgency === 'high' ? 8 : CATALOG[service].slaHours };
   }
 
+  /* Strict shape validation, shared by demo, backend and (mirrored) n8n.
+     Wrong types are rejected, never stringified into '[object Object]'. */
   function validateLead(lead, key) {
     var e = [];
-    if (!key || String(key).length < 8) e.push('Idempotency-Key is required (min 8 chars).');
-    if (!lead || !String(lead.customer || '').trim()) e.push('customer is required.');
-    if (!lead || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(lead.email || ''))) e.push('a valid email is required.');
-    if (!lead || normPhone(lead.phone).length < 10) e.push('a valid phone is required.');
-    if (!lead || !String(lead.address || '').trim()) e.push('service address is required.');
-    if (!lead || !String(lead.description || '').trim()) e.push('job description is required.');
-    if (lead && lead.service && !CATALOG[lead.service]) e.push('unknown service. Use: ' + Object.keys(CATALOG).join(', ') + '.');
+    if (typeof key !== 'string' || key.trim().length < 8 || key.length > 128)
+      e.push('Idempotency-Key is required (8-128 chars).');
+    if (!lead || typeof lead !== 'object' || Array.isArray(lead)) {
+      e.push('lead must be an object.'); return e;
+    }
+    function reqStr(field, max, label) {
+      if (typeof lead[field] !== 'string' || !lead[field].trim()) e.push(label + ' is required.');
+      else if (lead[field].length > max) e.push(label + ' is too long (max ' + max + ' chars).');
+    }
+    function optStr(field, max) {
+      if (lead[field] != null && (typeof lead[field] !== 'string' || lead[field].length > max))
+        e.push(field + ' must be a string (max ' + max + ' chars).');
+    }
+    reqStr('customer', 200, 'customer');
+    if (typeof lead.customer === 'string' && /[\u0000-\u001f\u007f]/.test(lead.customer))
+      e.push('customer must be a single line without control characters.');
+    reqStr('address', 500, 'service address');
+    reqStr('description', 2000, 'job description');
+    optStr('zone', 100); optStr('preferredWindow', 200); optStr('service', 50);
+    var email = typeof lead.email === 'string' ? lead.email.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
+        email.split('@')[0].length > 64) e.push('a valid email is required.');
+    var phone = typeof lead.phone === 'string'
+      ? lead.phone.trim().replace(/(?:ext\.?|x)\s*\d{1,6}$/i, '').trim() : '';
+    var digits = phone.replace(/\D/g, '');
+    if (!/^\+?[\d\s().-]+$/.test(phone) || digits.length < 10 || digits.length > 15)
+      e.push('a valid phone is required (10-15 digits).');
+    if (lead.service != null && String(lead.service).trim() !== '' &&
+        !hasOwn(CATALOG, normService(lead.service)))
+      e.push('unknown service. Use: ' + Object.keys(CATALOG).join(', ') + '.');
     return e;
   }
   function canonicalLead(lead) {
     return JSON.stringify({
-      customer: String(lead.customer || '').trim().toLowerCase(),
+      customer: normText(lead.customer),
       email: String(lead.email || '').trim().toLowerCase(),
       phone: normPhone(lead.phone),
-      address: String(lead.address || '').trim().toLowerCase(),
-      service: lead.service || '', description: String(lead.description || '').trim().toLowerCase(),
-      zone: lead.zone || 'central', preferredWindow: lead.preferredWindow || ''
+      address: normAddress(lead.address),
+      service: normService(lead.service), description: normText(lead.description),
+      zone: normText(lead.zone) || 'central', preferredWindow: normText(lead.preferredWindow)
     });
   }
-  /* Server-side pricing. Client-sent prices/totals are never trusted. */
+  /* Server-side pricing. Client-sent prices/totals are never trusted.
+     Non-finite or negative inputs throw instead of producing a NaN total
+     that silently slips past the approval threshold. */
   function priceJob(service, laborHours, parts, discountPct, taxRate) {
+    if (!hasOwn(CATALOG, service)) { var e0 = new Error('unknown service: ' + service); e0.code = 422; throw e0; }
     var c = CATALOG[service];
-    var labor = round2(Math.max(0, Number(laborHours || 0)) * c.hourly);
+    var laborH = Number(laborHours == null ? 0 : laborHours);
+    var disc = Number(discountPct == null ? 0 : discountPct);
+    var taxR = Number(taxRate == null ? 0 : taxRate);
+    if (!Number.isFinite(laborH) || laborH < 0 || laborH > 1000 ||
+        !Number.isFinite(disc) || disc < 0 || disc > 100 ||
+        !Number.isFinite(taxR) || taxR < 0 || taxR > 0.5 || !Array.isArray(parts || [])) {
+      var e1 = new Error('invalid pricing inputs.'); e1.code = 422; throw e1;
+    }
+    var labor = round2(laborH * c.hourly);
     var partsTotal = round2((parts || []).reduce(function (s, p) {
-      return s + Number(p.qty || 0) * Number(p.unitPrice || 0); }, 0));
+      var qty = Number(p && p.qty), unit = Number(p && p.unitPrice);
+      if (!Number.isFinite(qty) || !Number.isFinite(unit) || qty < 0 || unit < 0) {
+        var e2 = new Error('invalid part pricing.'); e2.code = 422; throw e2;
+      }
+      return s + qty * unit; }, 0));
     var subtotal = round2(c.callout + labor + partsTotal);
-    var discount = round2(subtotal * Number(discountPct || 0) / 100);
-    var tax = round2((subtotal - discount) * taxRate);
-    return { callout: c.callout, labor: labor, parts: partsTotal, subtotal: subtotal,
+    var discount = round2(subtotal * disc / 100);
+    var tax = round2((subtotal - discount) * taxR);
+    var totals = { callout: c.callout, labor: labor, parts: partsTotal, subtotal: subtotal,
              discount: discount, tax: tax, total: round2(subtotal - discount + tax) };
+    if (!Number.isFinite(totals.total) || totals.total < 0) {
+      var e3 = new Error('invoice total is not a valid amount.'); e3.code = 422; throw e3;
+    }
+    return totals;
   }
   function backoffDelayMs(attempt, base, cap, seed) {
     return Math.min(base * Math.pow(2, attempt - 1), cap) +
       (parseInt(hashString(seed + ':' + attempt).slice(0, 4), 16) % 250);
   }
   function pickTechnician(techs, service, zone) {
+    if (!hasOwn(CATALOG, service) || !Array.isArray(techs)) return null;
     var skill = CATALOG[service].skill;
     var eligible = techs.filter(function (t) { return t.skills.indexOf(skill) >= 0; });
     if (!eligible.length) return null;
@@ -164,7 +222,7 @@
     var open = this.jobs.filter(function (j) {
       return ['PAID', 'CANCELLED'].indexOf(j.status) < 0 &&
         normPhone(j.phone) === normPhone(lead.phone) &&
-        j.address.trim().toLowerCase() === String(lead.address).trim().toLowerCase() &&
+        normAddress(j.address) === normAddress(lead.address) &&
         j.service === cls.service;
     })[0];
     if (open) {
@@ -173,14 +231,15 @@
       this.store.set(key, { payloadHash: payloadHash, job: open });
       return { duplicate: true, statusCode: 200, job: open };
     }
-    var tech = pickTechnician(this.techs, cls.service, lead.zone || 'central');
+    var zone = normText(lead.zone) || 'central';
+    var tech = pickTechnician(this.techs, cls.service, zone);
     var estimate = priceJob(cls.service, 1, [], 0, this.taxRate);
     var job = {
       id: 'JOB-' + hashString(key).slice(0, 8).toUpperCase(),
-      idempotencyKey: key, customer: lead.customer, email: lead.email, phone: lead.phone,
-      address: lead.address, zone: lead.zone || 'central', description: lead.description,
+      idempotencyKey: key, customer: lead.customer.trim(), email: lead.email.trim(), phone: lead.phone.trim(),
+      address: lead.address.trim(), zone: zone, description: lead.description.trim(),
       service: cls.service, urgency: cls.urgency, score: cls.score, slaHours: cls.slaHours,
-      preferredWindow: lead.preferredWindow || 'Next available',
+      preferredWindow: (lead.preferredWindow || '').trim() || 'Next available',
       technician: tech ? { id: tech.id, name: tech.name } : null,
       estimate: estimate, status: 'NEW', history: [], invoice: null,
       createdAt: new Date().toISOString()
@@ -242,6 +301,11 @@
   Engine.prototype.advance = function (jobId, to) {
     var job = this.jobs.filter(function (j) { return j.id === jobId; })[0];
     if (!job) { var e = new Error('Job not found: ' + jobId); e.code = 404; throw e; }
+    if (MANUAL_TRANSITIONS.indexOf(to) < 0) {
+      var e2 = new Error('advance only allows: ' + MANUAL_TRANSITIONS.join(', ') +
+        '. INVOICED/PAID happen through invoice and payment flows.');
+      e2.code = hasOwn(TRANSITIONS, to) ? 409 : 422; throw e2;
+    }
     this.transition(job, to);
     if (to === 'DISPATCHED') this.queueNotification(job, 'on-the-way',
       'Your technician ' + (job.technician ? job.technician.name : '') + ' is on the way for ' + job.id + '.');
@@ -266,20 +330,29 @@
     if (job.status !== 'COMPLETED') {
       var e2 = new Error('Invoice blocked: job must be COMPLETED first (now ' + job.status + ').'); e2.code = 409; throw e2;
     }
-    var discountPct = Number(work.discountPct || 0);
-    if (discountPct < 0 || discountPct > 50) { var e3 = new Error('discountPct must be 0-50.'); e3.code = 422; throw e3; }
+    if (!work || typeof work !== 'object' || Array.isArray(work)) {
+      var e0 = new Error('work must be an object.'); e0.code = 422; throw e0;
+    }
+    var discountPct = Number(work.discountPct == null ? 0 : work.discountPct);
+    if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) { var e3 = new Error('discountPct must be 0-50.'); e3.code = 422; throw e3; }
+    var laborHours = work.laborHours != null ? Number(work.laborHours) : 1;
+    if (!Number.isFinite(laborHours) || laborHours < 0 || laborHours > 100) { var e5 = new Error('laborHours must be 0-100.'); e5.code = 422; throw e5; }
+    if (work.parts != null && !Array.isArray(work.parts)) { var e6 = new Error('parts must be an array.'); e6.code = 422; throw e6; }
+    if ((work.parts || []).length > 100) { var e7 = new Error('parts is limited to 100 items.'); e7.code = 422; throw e7; }
     (work.parts || []).forEach(function (p, i) {
-      if (!String(p.name || '').trim() || Number(p.qty) <= 0 || Number(p.unitPrice) < 0) {
+      if (!p || typeof p !== 'object' || typeof p.name !== 'string' || !p.name.trim() || p.name.length > 200 ||
+          !Number.isFinite(Number(p.qty)) || Number(p.qty) <= 0 || Number(p.qty) > 10000 ||
+          !Number.isFinite(Number(p.unitPrice)) || Number(p.unitPrice) < 0 || Number(p.unitPrice) > 1e6) {
         var e4 = new Error('parts[' + i + '] is invalid.'); e4.code = 422; throw e4;
       }
     });
-    var totals = priceJob(job.service, work.laborHours != null ? work.laborHours : 1,
+    var totals = priceJob(job.service, laborHours,
                           work.parts || [], discountPct, this.taxRate);
     var needsApproval = totals.total >= this.approvalThreshold || discountPct > 15;
     var invoice = {
       number: 'INV-' + hashString(job.idempotencyKey).slice(0, 8).toUpperCase(),
       jobId: job.id, customer: job.customer, email: job.email, service: job.service,
-      laborHours: work.laborHours != null ? work.laborHours : 1, parts: work.parts || [],
+      laborHours: laborHours, parts: work.parts || [],
       discountPct: discountPct, totals: totals,
       status: needsApproval ? 'PENDING_APPROVAL' : 'SENT',
       paymentLink: 'https://pay.example/invoice/' + hashString(job.idempotencyKey).slice(0, 8),
@@ -307,6 +380,9 @@
   Engine.prototype.markPaid = function (jobId) {
     var job = this.jobs.filter(function (j) { return j.id === jobId; })[0];
     if (!job) { var e = new Error('Job not found: ' + jobId); e.code = 404; throw e; }
+    if (job.invoice && job.invoice.status === 'PENDING_APPROVAL') {
+      var e2 = new Error('Invoice is pending human approval and cannot be marked paid yet.'); e2.code = 409; throw e2;
+    }
     this.transition(job, 'PAID');
     if (job.invoice) job.invoice.status = 'PAID';
     if (job.technician) { var t = this.techs.filter(function (x) { return x.id === job.technician.id; })[0];
@@ -319,5 +395,7 @@
 
   return { Engine: Engine, CATALOG: CATALOG, TRANSITIONS: TRANSITIONS, classify: classify,
            validateLead: validateLead, priceJob: priceJob, pickTechnician: pickTechnician,
-           backoffDelayMs: backoffDelayMs, hashString: hashString };
+           backoffDelayMs: backoffDelayMs, hashString: hashString,
+           normAddress: normAddress, normService: normService, normText: normText,
+           MANUAL_TRANSITIONS: MANUAL_TRANSITIONS };
 });

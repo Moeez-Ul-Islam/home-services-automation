@@ -64,6 +64,14 @@ function createApp({ db, cfg, service, log }) {
       req.on('error', reject);
     });
   }
+  /* JSON null/array/string bodies are client errors (422), never a 500
+     from reading .password/.to off a non-object. */
+  async function readBodyObject(req) {
+    const body = await readBody(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw err(422, 'Request body must be a JSON object.');
+    return body;
+  }
   function authUser(req) {
     const m = /^Bearer\s+(.+)$/.exec(req.headers.authorization || '');
     return m ? verifyToken(cfg.sessionSecret, m[1], db) : null;
@@ -125,13 +133,14 @@ function createApp({ db, cfg, service, log }) {
 
       if (req.method === 'POST' && p === '/api/auth/login') {
         if (!rateLimit('login:' + ip, 10, 60000)) throw err(429, 'Too many login attempts.');
-        const body = await readBody(req);
-        if (String(body.password || '').length > 128) throw err(422, 'Password is too long.');
+        const body = await readBodyObject(req);
+        const pw = typeof body.password === 'string' ? body.password : '';
+        if (pw.length > 128) throw err(422, 'Password is too long.');
         const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(body.email || '').toLowerCase().slice(0, 254));
         // Verify against a dummy hash when the user does not exist so login
         // timing does not reveal which emails have accounts.
         const hash = user ? user.password_hash : DUMMY_HASH;
-        if (!verifyPassword(body.password || '', hash) || !user)
+        if (!verifyPassword(pw, hash) || !user)
           throw err(401, 'Invalid email or password.');
         return sendJson(res, 200, { token: signToken(cfg.sessionSecret, user),
           user: { email: user.email, role: user.role, technicianId: user.technician_id } });
@@ -149,17 +158,18 @@ function createApp({ db, cfg, service, log }) {
       }
       if (req.method === 'POST' && p === '/api/users') {
         requireRole(user, ['admin']);
-        const body = await readBody(req);
-        const email = String(body.email || '').toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err(422, 'Valid email required.');
-        if (String(body.password || '').length < 12) throw err(422, 'Password must be at least 12 characters.');
+        const body = await readBodyObject(req);
+        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw err(422, 'Valid email required.');
+        if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128)
+          throw err(422, 'Password must be 12-128 characters.');
         if (!['admin', 'dispatcher', 'technician', 'viewer'].includes(body.role)) throw err(422, 'Invalid role.');
         if (body.role === 'technician' && !db.prepare('SELECT id FROM technicians WHERE id=?').get(body.technicianId || ''))
           throw err(422, 'technicianId must reference an existing technician.');
         try {
           db.prepare('INSERT INTO users(id,email,password_hash,role,technician_id,created_at) VALUES (?,?,?,?,?,?)')
             .run('usr-' + crypto.randomUUID(), email, hashPassword(body.password), body.role,
-                 body.technicianId || null, new Date().toISOString());
+                 body.role === 'technician' ? body.technicianId : null, new Date().toISOString());
         } catch (e) { if (/UNIQUE/.test(e.message)) throw err(409, 'User already exists.'); throw e; }
         return sendJson(res, 201, { email, role: body.role });
       }
@@ -182,7 +192,7 @@ function createApp({ db, cfg, service, log }) {
           return sendJson(res, 200, { job: service.jobView(row) });
         }
         if (req.method === 'POST' && action) {
-          const body = await readBody(req);
+          const body = await readBodyObject(req);
           const row = service.getJobRow(jobId);
           if (!row) throw err(404, 'Job not found.');
           if (action === 'advance' || action === 'complete-invoice') {

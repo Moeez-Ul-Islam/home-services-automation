@@ -86,3 +86,19 @@ customer fields unescaped, and technicians had no capacity cap
 (`MAX_OPEN_JOBS_PER_TECH`, default 10; overflow stays unassigned).
 Verified under load: 20 parallel submissions with one idempotency key
 create exactly 1 job; lead intake is rate-limited to 60/min/IP by design.
+
+Round 2 (invalid data deep-dive) found and fixed: prototype-key services
+(`constructor`, `__proto__`) passed catalog checks via `Object.prototype`
+and produced NaN estimates (now own-property checks + service
+normalization, so `Plumbing` also works); `advance` could move a job to
+INVOICED/PAID with no invoice, approval or payment record (now only
+DISPATCHED/IN_PROGRESS/COMPLETED/CANCELLED are manual); JSON null/array
+bodies returned 500 on login/users/job actions (now 422); engine invoice
+math accepted Infinity/NaN labor and parts (now finite, capped, mirroring
+the API); address dedupe missed spacing/punctuation variants (now
+normalized); over-long emails and whitespace-only idempotency keys were
+accepted; a user could be created with a password login then rejected as
+too long. The n8n nodes mirror the same validation, prefix static-data
+store keys so `__proto__` keys are plain records, require an explicit
+`COMPLETED` status before invoicing, and return real error status codes.
+Regression suite: `test/invalid-data.test.js` (49 tests total, all passing).

@@ -76,6 +76,11 @@ Send it again and the same job returns with `duplicate: true`. Complete the
 job through the `home-services-complete` webhook with labor hours and parts,
 and the invoice is calculated, gated if high value, and queued for delivery.
 
+Before exposing either webhook beyond a demo, enable **Header Auth** on both
+webhook nodes in n8n (or point them at the production backend, which already
+requires `X-Api-Key`). The completion webhook can invoice a job, so it must
+never be public and unauthenticated.
+
 ## Production backend
 
 The demo above is sample data in the browser. The production system is in
@@ -86,7 +91,7 @@ outbox worker with batching, backoff and DLQ replay, rate limiting, and
 fail-closed configuration. Docker + compose + CI included.
 
 ```bash
-npm test          # 20 engine tests + 11 API integration tests
+npm test          # 20 engine + 29 API/adversarial tests
 cp .env.example .env && docker compose up -d --build
 ```
 

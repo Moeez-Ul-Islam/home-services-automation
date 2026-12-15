@@ -3,7 +3,8 @@
    pricing and technician-pick logic from engine.js so the demo, the n8n
    workflow and this backend can never drift apart. */
 const crypto = require('crypto');
-const { classify, validateLead, priceJob, pickTechnician, backoffDelayMs, CATALOG, TRANSITIONS } = require('../engine.js');
+const { classify, validateLead, priceJob, pickTechnician, backoffDelayMs, CATALOG, TRANSITIONS,
+        normAddress, normService, normText, MANUAL_TRANSITIONS } = require('../engine.js');
 const { tx } = require('./db');
 
 const nowIso = () => new Date().toISOString();
@@ -13,12 +14,12 @@ function err(code, message) { const e = new Error(message); e.code = code; retur
 
 function canonicalLead(lead) {
   return JSON.stringify({
-    customer: String(lead.customer || '').trim().toLowerCase(),
+    customer: normText(lead.customer),
     email: String(lead.email || '').trim().toLowerCase(),
     phone: normPhone(lead.phone),
-    address: String(lead.address || '').trim().toLowerCase(),
-    service: lead.service || '', description: String(lead.description || '').trim().toLowerCase(),
-    zone: lead.zone || 'central', preferredWindow: lead.preferredWindow || '',
+    address: normAddress(lead.address),
+    service: normService(lead.service), description: normText(lead.description),
+    zone: normText(lead.zone) || 'central', preferredWindow: normText(lead.preferredWindow),
   });
 }
 
@@ -82,13 +83,6 @@ class Service {
   submitLead(lead, key, actor) {
     if (!lead || typeof lead !== 'object' || Array.isArray(lead)) throw err(422, 'Lead must be a JSON object.');
     const errors = validateLead(lead, key);
-    if (String(key || '').length > 128) errors.push('Idempotency-Key is too long (max 128 chars).');
-    ['customer', 'email', 'phone', 'address', 'description', 'zone', 'preferredWindow', 'service'].forEach(f => {
-      if (lead[f] != null && typeof lead[f] !== 'string') errors.push(f + ' must be a string.');
-      else if (String(lead[f] || '').length > 2000) errors.push(f + ' is too long.');
-    });
-    const digits = String(lead.phone || '').replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 15) errors.push('a valid phone is required (10-15 digits).');
     if (errors.length) { const e = err(422, errors.join(' ')); e.errors = errors; throw e; }
     const payloadHash = sha256(canonicalLead(lead));
     return tx(this.db, () => {
@@ -102,12 +96,13 @@ class Service {
       const cls = classify(lead);
       const open = this.db.prepare(`SELECT * FROM jobs WHERE phone_norm=? AND address_norm=? AND service=?
         AND status NOT IN ('PAID','CANCELLED') ORDER BY created_at LIMIT 1`)
-        .get(normPhone(lead.phone), String(lead.address).trim().toLowerCase(), cls.service);
+        .get(normPhone(lead.phone), normAddress(lead.address), cls.service);
       if (open) {
         this.audit('duplicate', `Open job ${open.id} already exists for this phone/address/service.`, open.id, actor);
         return { duplicate: true, statusCode: 200, job: this.jobView(open) };
       }
-      const tech = pickTechnician(this.techsWithLoad().filter(t => t.activeJobs < (this.cfg.maxOpenJobsPerTech || 10)), cls.service, lead.zone || 'central');
+      const zone = normText(lead.zone) || 'central';
+      const tech = pickTechnician(this.techsWithLoad().filter(t => t.activeJobs < (this.cfg.maxOpenJobsPerTech || 10)), cls.service, zone);
       const estimate = priceJob(cls.service, 1, [], 0, this.cfg.taxRate);
       const id = 'JOB-' + sha256(key).slice(0, 12).toUpperCase();
       const at = nowIso();
@@ -115,22 +110,28 @@ class Service {
         address,address_norm,zone,description,service,urgency,score,sla_hours,preferred_window,
         technician_id,status,estimate_json,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-        id, key, payloadHash, lead.customer, lead.email, lead.phone, normPhone(lead.phone),
-        lead.address, String(lead.address).trim().toLowerCase(), lead.zone || 'central',
-        lead.description, cls.service, cls.urgency, cls.score, cls.slaHours,
-        lead.preferredWindow || 'Next available', tech ? tech.id : null, 'NEW',
+        id, key, payloadHash, lead.customer.trim(), lead.email.trim(), lead.phone.trim(), normPhone(lead.phone),
+        lead.address.trim(), normAddress(lead.address), zone,
+        lead.description.trim(), cls.service, cls.urgency, cls.score, cls.slaHours,
+        (lead.preferredWindow || '').trim() || 'Next available', tech ? tech.id : null, 'NEW',
         JSON.stringify(estimate), at, at);
       const row = this.getJobRow(id);
       this.transition(row, 'QUALIFIED', actor);
       this.transition(row, 'SCHEDULED', actor);
       this.audit('lead', `${id} ${CATALOG[cls.service].label} (${cls.urgency}, score ${cls.score}, SLA ${cls.slaHours}h) assigned to ${tech ? tech.name : 'unassigned queue'}. Estimate $${estimate.total.toFixed(2)}.`, id, actor);
       this.queueNotification(row, 'confirmation',
-        `Hi ${lead.customer}, your ${CATALOG[cls.service].label} job ${id} is scheduled (${row.preferred_window}). Technician: ${tech ? tech.name : 'to be confirmed'}.`);
+        `Hi ${row.customer}, your ${CATALOG[cls.service].label} job ${id} is scheduled (${row.preferred_window}). Technician: ${tech ? tech.name : 'to be confirmed'}.`);
       return { duplicate: false, statusCode: 202, job: this.jobView(row) };
     });
   }
 
   advance(jobId, to, actor) {
+    /* INVOICED/PAID are reached only through completeAndInvoice/markPaid.
+       Allowing them here would let any dispatcher/technician skip the
+       invoice, the approval gate and the payment record entirely. */
+    if (!MANUAL_TRANSITIONS.includes(to))
+      throw err(Object.prototype.hasOwnProperty.call(TRANSITIONS, to) ? 409 : 422,
+        'advance only allows: ' + MANUAL_TRANSITIONS.join(', ') + '.');
     return tx(this.db, () => {
       const row = this.getJobRow(jobId);
       if (!row) throw err(404, 'Job not found: ' + jobId);
@@ -146,7 +147,7 @@ class Service {
   }
 
   completeAndInvoice(jobId, work, actor) {
-    work = work || {};
+    if (!work || typeof work !== 'object' || Array.isArray(work)) throw err(422, 'work must be a JSON object.');
     return tx(this.db, () => {
       const row = this.getJobRow(jobId);
       if (!row) throw err(404, 'Job not found: ' + jobId);
