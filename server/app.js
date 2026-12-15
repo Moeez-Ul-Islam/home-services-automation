@@ -22,6 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { hashPassword, verifyPassword, signToken, verifyToken, safeEqual } = require('./auth');
 const { err } = require('./service');
+const { CATALOG, priceJob } = require('../engine.js');
 const DUMMY_HASH = hashPassword('dummy-password-for-timing');
 
 function createApp({ db, cfg, service, log }) {
@@ -119,6 +120,7 @@ function createApp({ db, cfg, service, log }) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     if (cfg.prod) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     const origin = req.headers.origin;
     if (origin && cfg.corsOrigins.includes(origin)) {
@@ -159,13 +161,55 @@ function createApp({ db, cfg, service, log }) {
         db.prepare('SELECT 1').get();
         return sendJson(res, 200, { ready: true });
       }
-      if (req.method === 'GET' && (p === '/' || p === '/index.html' || p === '/engine.js')) {
-        const file = p === '/engine.js' ? 'engine.js' : 'index.html';
+      const staticFiles = {
+        '/': ['public/index.html', 'text/html; charset=utf-8'],
+        '/index.html': ['public/index.html', 'text/html; charset=utf-8'],
+        '/app.css': ['public/app.css', 'text/css; charset=utf-8'],
+        '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
+        '/favicon.svg': ['public/favicon.svg', 'image/svg+xml'],
+        '/demo.html': ['index.html', 'text/html; charset=utf-8'],
+        '/engine.js': ['engine.js', 'text/javascript; charset=utf-8'],
+      };
+      if (req.method === 'GET' && staticFiles[p]) {
+        const [file, type] = staticFiles[p];
         const full = path.join(__dirname, '..', file);
         if (fs.existsSync(full)) {
-          res.writeHead(200, { 'Content-Type': file.endsWith('.js') ? 'text/javascript' : 'text/html' });
+          res.writeHead(200, { 'Content-Type': type });
           return res.end(fs.readFileSync(full));
         }
+      }
+      if (req.method === 'GET' && p === '/api/public/services') {
+        return sendJson(res, 200, { services: Object.entries(CATALOG).map(([id, c]) => ({
+          id, label: c.label, slaHours: c.slaHours,
+          startingPrice: priceJob(id, 1, [], 0, cfg.taxRate).total,
+        })) });
+      }
+      if (req.method === 'POST' && p === '/api/public/leads') {
+        const body = await readBodyObject(req);
+        if (body.website) throw err(422, 'Invalid submission.');
+        delete body.website;
+        let replay = null;
+        try { replay = service.peekLead(body, req.headers['idempotency-key'], 'web'); }
+        catch (e) {
+          rateLimit('public-leads:' + ip, 10, 60000, 'Too many booking requests.');
+          throw e;
+        }
+        const publicView = result => ({
+          duplicate: result.duplicate, statusCode: result.statusCode,
+          job: result.job ? { id: result.job.id, status: result.job.status, service: result.job.service,
+            technician: result.job.technician || null, estimate: result.job.estimate || null } : null,
+        });
+        if (replay) {
+          rateLimit('public-leads-replay:' + ip, 60, 60000, 'Too many booking requests.');
+          return sendJson(res, replay.statusCode, publicView(replay));
+        }
+        rateLimit('public-leads:' + ip, 10, 60000, 'Too many booking requests.');
+        rateLimit('public-leads:global', 300, 60000, 'Too many booking requests.');
+        const contact = String(body.email || '').trim().toLowerCase().slice(0, 254)
+          + '|' + String(body.phone || '').replace(/\D/g, '').slice(0, 15);
+        rateLimit('public-leads-contact:' + contact, 5, 60000, 'Too many booking requests for this contact.');
+        const result = service.submitLead(body, req.headers['idempotency-key'], 'web');
+        return sendJson(res, result.statusCode, publicView(result));
       }
 
       if (req.method === 'POST' && p === '/api/leads') {

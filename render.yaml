@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: home-services-automation
+    runtime: docker
+    plan: starter
+    region: oregon
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: home-services-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /data/home-services.db
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: WEBHOOK_API_KEY
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: REQUIRE_REAL_DELIVERY
+        value: "false"
+      - key: TAX_RATE
+        value: "0.05"
+      - key: APPROVAL_THRESHOLD
+        value: "500"
+      - key: BATCH_SIZE
+        value: "5"
+      - key: PROVIDER_CONCURRENCY
+        value: "3"
+      - key: MAX_QUEUED_NOTIFICATIONS
+        value: "10000"
+      - key: MAX_CONCURRENT_REQUESTS
+        value: "100"

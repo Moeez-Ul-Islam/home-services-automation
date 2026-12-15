@@ -130,3 +130,21 @@ Verified: 20 parallel same-key submissions create exactly 1 job, 50 parallel
 distinct customers all succeed, 70 replays never 429, lead flood 429s with
 `Retry-After` while another IP succeeds. Regression suite:
 `test/concurrency.test.js` (61 tests total, all passing).
+
+
+## Render deployment
+
+The production frontend is served by the backend at `/`. It includes public
+booking, staff login and the operations dashboard. `render.yaml` defines a
+Docker web service with a persistent disk mounted at `/data`, generated
+secrets, a health check and production environment settings.
+
+Deploy from Render with **New > Blueprint**, connect this GitHub repository,
+enter `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` when prompted, then apply.
+The Starter plan is used because persistent disks are not available on the
+free web-service plan. After deployment, verify `/health`, book a test job,
+log in as admin and confirm the job appears in the dashboard.
+
+Real email remains simulated until `RESEND_API_KEY` and a verified
+`EMAIL_FROM` sender are added in Render. Payments remain manual until a
+payment provider webhook is connected.

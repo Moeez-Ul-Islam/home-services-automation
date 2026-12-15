@@ -1,0 +1,13 @@
+.git
+.github
+.env
+data
+node_modules
+test
+*.test.js
+diagram.png
+build_workflow.py
+n8n-workflow.json
+README.md
+PRODUCTION.md
+render.yaml

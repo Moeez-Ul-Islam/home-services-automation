@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "node server/index.js",
-    "test": "node engine.test.js && node --test test/production.test.js test/grill.test.js test/invalid-data.test.js test/concurrency.test.js",
+    "test": "node engine.test.js && node --test test/production.test.js test/grill.test.js test/invalid-data.test.js test/concurrency.test.js test/frontend.test.js",
     "test:api": "node --test test/production.test.js",
     "test:engine": "node engine.test.js"
   },
