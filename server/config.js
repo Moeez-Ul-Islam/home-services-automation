@@ -4,11 +4,20 @@
 function loadConfig(env) {
   env = env || process.env;
   const prod = env.NODE_ENV === 'production';
+  /* Vercel serverless: the filesystem is read-only except /tmp, instances
+     are ephemeral and there is no long-running worker process. Default the
+     SQLite file to /tmp there (data resets on cold start / redeploy; see
+     PRODUCTION.md), trust the platform proxy for client IPs, and flush the
+     outbox inside requests instead of on an interval. */
+  const serverless = env.VERCEL === '1' || Boolean(env.VERCEL_ENV);
   const cfg = {
     prod,
+    serverless,
     port: Number(env.PORT || 8080),
     host: env.HOST || '0.0.0.0',
-    dbPath: env.DB_PATH || './data/home-services.db',
+    dbPath: env.DB_PATH || (serverless ? '/tmp/home-services.db' : './data/home-services.db'),
+    cronSecret: env.CRON_SECRET || '',
+    autoFlush: env.AUTO_FLUSH != null ? env.AUTO_FLUSH === 'true' : serverless,
     sessionSecret: env.SESSION_SECRET || '',
     webhookApiKey: env.WEBHOOK_API_KEY || '',
     adminEmail: (env.ADMIN_EMAIL || '').toLowerCase(),
@@ -22,7 +31,7 @@ function loadConfig(env) {
     resendApiKey: env.RESEND_API_KEY || '',
     emailFrom: env.EMAIL_FROM || '',
     requireRealDelivery: env.REQUIRE_REAL_DELIVERY === 'true',
-    trustProxy: env.TRUST_PROXY === 'true',
+    trustProxy: env.TRUST_PROXY != null ? env.TRUST_PROXY === 'true' : serverless,
     maxOpenJobsPerTech: Number(env.MAX_OPEN_JOBS_PER_TECH || 10),
     providerConcurrency: Number(env.PROVIDER_CONCURRENCY || 3),
     maxQueuedNotifications: Number(env.MAX_QUEUED_NOTIFICATIONS || 10000),
@@ -54,6 +63,9 @@ function loadConfig(env) {
     e.code = 'CONFIG'; throw e;
   }
   cfg.deliveryMode = (cfg.resendApiKey && cfg.emailFrom) ? 'resend' : 'simulated';
+  // Honest storage label for /health: /tmp on serverless is ephemeral.
+  cfg.storageMode = cfg.dbPath === ':memory:' ? 'memory'
+    : (serverless && cfg.dbPath.startsWith('/tmp/')) ? 'ephemeral' : 'persistent';
   return cfg;
 }
 module.exports = { loadConfig };

@@ -9,7 +9,7 @@
 | Auth | scrypt password hashes, HS256 bearer tokens (8h), server-side revocation on logout, roles: admin / dispatcher / technician (own jobs only) / viewer. Webhook intake needs `X-Api-Key` |
 | Hardening | Fail-closed config (weak secrets refuse startup), token-bucket rate limits with `Retry-After` (login 10/min/IP + 20/min/account, new leads 60/min/IP + 600/min global + 20/min/contact, idempotent replays on a separate 300/min bucket, global 300/min/IP, concurrency cap `MAX_CONCURRENT_REQUESTS`), 64 KB body cap, security headers, CORS allowlist, no stack traces to clients |
 | Delivery | Transactional outbox table. Worker flushes batches of 5 (`BATCH_SIZE`, clamped 1-100) with bounded provider parallelism (`PROVIDER_CONCURRENCY`, default 3), per-notification provider `Idempotency-Key`, provider 429 honored via `Retry-After` without burning retry attempts, exponential backoff with jitter, DLQ after 3 attempts, capped admin replay. Queue saturation (`MAX_QUEUED_NOTIFICATIONS`) sheds new leads with 503 + `Retry-After`; duplicates still succeed Real email via Resend when configured |
-| Deployment | `Dockerfile` (non-root, read-only rootfs via compose, healthcheck, `/data` volume), `docker-compose.yml` with optional n8n profile, GitHub Actions CI (61 tests + production boot smoke) |
+| Deployment | `Dockerfile` (non-root, read-only rootfs via compose, healthcheck, `/data` volume), `docker-compose.yml` with optional n8n profile, GitHub Actions CI (69 tests + production boot smoke) |
 
 ## Run it
 
@@ -19,7 +19,7 @@ docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-Without Docker: `npm start` (Node >= 22.5). Tests: `npm test` (20 engine + 41 API, including adversarial grill regressions in `test/grill.test.js`, `test/invalid-data.test.js`, `test/concurrency.test.js`).
+Without Docker: `npm start` (Node >= 22.5). Tests: `npm test` (20 engine + 49 API, including adversarial grill regressions and the Vercel serverless simulation in `test/vercel.test.js`).
 
 First boot creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. Create
 dispatcher/technician users with `POST /api/users` as admin. Rotate the
@@ -148,3 +148,43 @@ log in as admin and confirm the job appears in the dashboard.
 Real email remains simulated until `RESEND_API_KEY` and a verified
 `EMAIL_FROM` sender are added in Render. Payments remain manual until a
 payment provider webhook is connected.
+
+## Vercel deployment (free Hobby plan)
+
+`api/index.js` wraps the same HTTP app as a serverless function and
+`vercel.json` serves `public/` as static files, rewrites `/api/*`,
+`/health`, `/ready` and `/demo.html` to the function, and schedules a
+daily cron flush. No card and no paid plan are needed on Hobby.
+
+Required environment variables in the Vercel project (Production):
+`SESSION_SECRET` (32+ chars), `WEBHOOK_API_KEY` (24+ chars),
+`ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ chars) and `CRON_SECRET`.
+Optional: `RESEND_API_KEY` + `EMAIL_FROM` for real email. `NODE_ENV`,
+proxy trust, `/tmp` storage and in-request outbox auto-flush are detected
+automatically from the Vercel environment. Deploy by importing this
+GitHub repo in Vercel (framework: Other, root directory: repo root), then
+verify `/health`, book a test job, retry it to see the duplicate block,
+and log in as admin.
+
+### Honest Vercel limitations
+
+- **Storage is ephemeral.** SQLite lives in `/tmp` on one instance. Warm
+  requests reuse it, but cold starts, redeploys and parallel instances do
+  not share data: jobs, users created in the dashboard and audit history
+  can reset, and the admin is re-created from env vars. `/health` reports
+  `storageMode: "ephemeral"`. This is a free live demo/pilot, not durable
+  production storage. Durable options: Render Starter + disk
+  (`render.yaml`), or port the service layer to Postgres
+  (`db/schema.postgres.sql`, e.g. Neon free tier) before real customers.
+- **No interval worker.** Mutations flush one outbox batch in-request and
+  Vercel Cron calls `/api/cron/flush` once a day (Hobby limit), so a
+  notification whose retry backoff expires while nobody uses the app can
+  wait for the next request or the daily cron. The dashboard Flush button
+  also works any time.
+- **Rate limits are per instance**, so parallel instances multiply the
+  effective limits. A shared store (Redis) is needed for strict limits.
+- **Function limits:** 30s max duration is configured; Hobby caps and
+  bandwidth/function quotas apply, and the app sleeps when idle (cold
+  start on the next visit).
+- Real email is still simulated without Resend, and payments are still
+  manual, exactly as on Render.

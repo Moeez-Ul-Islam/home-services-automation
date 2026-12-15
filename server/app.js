@@ -107,6 +107,16 @@ function createApp({ db, cfg, service, log }) {
     if (!user) throw err(401, 'Authentication required.');
     if (!roles.includes(user.role)) throw err(403, 'Insufficient role.');
   }
+  /* Serverless has no interval worker and the instance may freeze right
+     after the response, so on Vercel (cfg.autoFlush) each mutation flushes
+     one outbox batch before responding. Claiming/backoff/DLQ rules are the
+     same flushOutbox the interval worker uses; a flush failure never fails
+     the already-committed mutation. */
+  async function maybeFlush() {
+    if (!cfg.autoFlush) return;
+    try { await service.flushOutbox(cfg.batchSize); }
+    catch (e) { log('error', 'auto_flush_failed', { error: e.message }); }
+  }
   function assertJobAccess(user, jobRow) {
     if (user.role === 'technician' && jobRow.technician_id !== user.technicianId)
       throw err(403, 'Technicians can only access their own jobs.');
@@ -156,7 +166,18 @@ function createApp({ db, cfg, service, log }) {
       }
 
       if (req.method === 'GET' && p === '/health')
-        return sendJson(res, 200, { ok: true, deliveryMode: cfg.deliveryMode });
+        return sendJson(res, 200, { ok: true, deliveryMode: cfg.deliveryMode,
+          storageMode: cfg.storageMode || 'persistent', serverless: Boolean(cfg.serverless) });
+      /* Vercel Cron (Hobby: once a day) flushes anything the in-request
+         auto-flush missed. Vercel sends Authorization: Bearer $CRON_SECRET.
+         Without a configured secret the endpoint stays closed. */
+      if (req.method === 'GET' && p === '/api/cron/flush') {
+        rateLimit('cron:' + ip, 12, 60000);
+        if (!cfg.cronSecret) throw err(503, 'Cron flush is not configured.');
+        if (!safeEqual(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''), cfg.cronSecret))
+          throw err(401, 'Invalid cron secret.');
+        return sendJson(res, 200, { results: await service.flushOutbox(cfg.batchSize) });
+      }
       if (req.method === 'GET' && p === '/ready') {
         db.prepare('SELECT 1').get();
         return sendJson(res, 200, { ready: true });
@@ -209,6 +230,7 @@ function createApp({ db, cfg, service, log }) {
           + '|' + String(body.phone || '').replace(/\D/g, '').slice(0, 15);
         rateLimit('public-leads-contact:' + contact, 5, 60000, 'Too many booking requests for this contact.');
         const result = service.submitLead(body, req.headers['idempotency-key'], 'web');
+        await maybeFlush();
         return sendJson(res, result.statusCode, publicView(result));
       }
 
@@ -239,6 +261,7 @@ function createApp({ db, cfg, service, log }) {
           + '|' + String((body && body.phone) || '').replace(/\D/g, '').slice(0, 15);
         rateLimit('leads-contact:' + contact, 20, 60000, 'Too many lead submissions for this contact.');
         const result = service.submitLead(body, req.headers['idempotency-key'], 'webhook');
+        await maybeFlush();
         return sendJson(res, result.statusCode, result);
       }
 
@@ -318,16 +341,17 @@ function createApp({ db, cfg, service, log }) {
             requireRole(user, ['admin', 'dispatcher', 'technician']);
             assertJobAccess(user, row);
           } else requireRole(user, ['admin', 'dispatcher']);
+          let result;
           if (action === 'advance') {
             if (!body.to) throw err(422, 'to is required.');
-            return sendJson(res, 200, { job: service.advance(jobId, body.to, user.email) });
-          }
-          if (action === 'complete-invoice')
-            return sendJson(res, 200, service.completeAndInvoice(jobId, body, user.email));
-          if (action === 'approve-invoice')
-            return sendJson(res, 200, { invoice: service.approveInvoice(jobId, user.email) });
-          if (action === 'mark-paid')
-            return sendJson(res, 200, { job: service.markPaid(jobId, user.email) });
+            result = { job: service.advance(jobId, body.to, user.email) };
+          } else if (action === 'complete-invoice')
+            result = service.completeAndInvoice(jobId, body, user.email);
+          else if (action === 'approve-invoice')
+            result = { invoice: service.approveInvoice(jobId, user.email) };
+          else result = { job: service.markPaid(jobId, user.email) };
+          await maybeFlush();
+          return sendJson(res, 200, result);
         }
       }
       if (req.method === 'POST' && p === '/api/outbox/flush') {

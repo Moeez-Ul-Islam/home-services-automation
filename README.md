@@ -91,7 +91,7 @@ outbox worker with batching, backoff and DLQ replay, rate limiting, and
 fail-closed configuration. Docker + compose + CI included.
 
 ```bash
-npm test          # 20 engine + 29 API/adversarial tests
+npm test          # 20 engine + 49 API/adversarial tests
 cp .env.example .env && docker compose up -d --build
 ```
 
@@ -129,3 +129,17 @@ log in as admin and confirm the job appears in the dashboard.
 Real email remains simulated until `RESEND_API_KEY` and a verified
 `EMAIL_FROM` sender are added in Render. Payments remain manual until a
 payment provider webhook is connected.
+
+## Vercel deployment (free)
+
+The frontend and backend also run on Vercel's free Hobby plan, no card
+needed: `public/` is served statically and `api/index.js` runs the same
+backend as a serverless function (see `vercel.json`). Set
+`SESSION_SECRET`, `WEBHOOK_API_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and
+`CRON_SECRET` in the Vercel project, then deploy this repo.
+
+Honest limit: on Vercel the SQLite database is ephemeral (`/tmp`), so
+data resets on cold starts/redeploys and instances do not share state.
+It is a live demo/pilot deployment. For durable data use the Render
+blueprint above or port to Postgres. Full details in
+[PRODUCTION.md](PRODUCTION.md).
