@@ -23,6 +23,7 @@ function loadConfig(env) {
     emailFrom: env.EMAIL_FROM || '',
     requireRealDelivery: env.REQUIRE_REAL_DELIVERY === 'true',
     trustProxy: env.TRUST_PROXY === 'true',
+    maxOpenJobsPerTech: Number(env.MAX_OPEN_JOBS_PER_TECH || 10),
   };
   const problems = [];
   if (prod) {
@@ -36,6 +37,12 @@ function loadConfig(env) {
     if (!cfg.adminEmail) { cfg.adminEmail = 'admin@example.com'; cfg.adminPassword = cfg.adminPassword || 'admin-password-123'; }
   }
   if (!(cfg.taxRate >= 0 && cfg.taxRate <= 0.5)) problems.push('TAX_RATE must be between 0 and 0.5.');
+  if (!(cfg.approvalThreshold > 0 && cfg.approvalThreshold <= 1e7)) problems.push('APPROVAL_THRESHOLD must be a positive number.');
+  if (!(Number.isInteger(cfg.batchSize) && cfg.batchSize >= 1 && cfg.batchSize <= 100)) problems.push('BATCH_SIZE must be an integer 1-100.');
+  if (!(Number.isInteger(cfg.maxRetries) && cfg.maxRetries >= 1 && cfg.maxRetries <= 10)) problems.push('MAX_RETRIES must be an integer 1-10.');
+  if (!(cfg.workerIntervalMs >= 1000 && cfg.workerIntervalMs <= 3600000)) problems.push('WORKER_INTERVAL_MS must be 1000-3600000.');
+  if (!(Number.isInteger(cfg.maxOpenJobsPerTech) && cfg.maxOpenJobsPerTech >= 1 && cfg.maxOpenJobsPerTech <= 1000)) problems.push('MAX_OPEN_JOBS_PER_TECH must be an integer 1-1000.');
+  if (!(cfg.port >= 1 && cfg.port <= 65535)) problems.push('PORT must be 1-65535.');
   if (problems.length) {
     const e = new Error('Invalid configuration:\n- ' + problems.join('\n- '));
     e.code = 'CONFIG'; throw e;

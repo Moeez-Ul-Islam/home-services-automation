@@ -9,7 +9,7 @@
 | Auth | scrypt password hashes, HS256 bearer tokens (8h), server-side revocation on logout, roles: admin / dispatcher / technician (own jobs only) / viewer. Webhook intake needs `X-Api-Key` |
 | Hardening | Fail-closed config (weak secrets refuse startup), rate limits (login 10/min, leads 60/min, global 300/min per IP), 64 KB body cap, security headers, CORS allowlist, no stack traces to clients |
 | Delivery | Transactional outbox table. Worker flushes batches of 5, per-item delivery, exponential backoff with jitter, DLQ after 3 attempts, admin replay. Real email via Resend when configured |
-| Deployment | `Dockerfile` (non-root, read-only rootfs via compose, healthcheck, `/data` volume), `docker-compose.yml` with optional n8n profile, GitHub Actions CI (31 tests + production boot smoke) |
+| Deployment | `Dockerfile` (non-root, read-only rootfs via compose, healthcheck, `/data` volume), `docker-compose.yml` with optional n8n profile, GitHub Actions CI (37 tests + production boot smoke) |
 
 ## Run it
 
@@ -19,7 +19,7 @@ docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-Without Docker: `npm start` (Node >= 22.5). Tests: `npm test` (20 engine + 11 API).
+Without Docker: `npm start` (Node >= 22.5). Tests: `npm test` (20 engine + 17 API, including adversarial grill regressions in `test/grill.test.js`).
 
 First boot creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. Create
 dispatcher/technician users with `POST /api/users` as admin. Rotate the
@@ -71,3 +71,18 @@ or copy the volume. Test restores before you need them.
    Real tax rules and per-company price books plug into `priceJob`.
 6. **Classifier.** Deterministic JavaScript by design (validator/fallback).
    An LLM can fill the classify slot; its output must pass this validation.
+
+## Grill findings fixed 2026-12-15
+
+Adversarial review (invalid data, concurrency, load, auth) found and fixed:
+overlapping outbox flushes could double-send (now atomic claim + stale-claim
+reclaim), overflow invoice parts produced a NaN total that bypassed the
+approval gate, `mark-paid` could skip pending approval, token roles were
+stale after demotion/deletion (now read fresh from DB), viewer role could
+read all customer PII (now stats only), invalid JSON types returned 500
+(now 422), public `/health` leaked business counts, login timing revealed
+valid emails, bad numeric config (NaN) was accepted, dashboard rendered
+customer fields unescaped, and technicians had no capacity cap
+(`MAX_OPEN_JOBS_PER_TECH`, default 10; overflow stays unassigned).
+Verified under load: 20 parallel submissions with one idempotency key
+create exactly 1 job; lead intake is rate-limited to 60/min/IP by design.

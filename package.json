@@ -1,1 +1,15 @@
-{"description":"Home services lead to job to invoice automation. n8n workflow, demo dashboard, and production backend.","engines":{"node":">=22.5"},"name":"home-services-automation","private":true,"scripts":{"start":"node server/index.js","test":"node engine.test.js && node --test test/production.test.js","test:api":"node --test test/production.test.js","test:engine":"node engine.test.js"},"version":"1.0.0"}
+{
+  "description": "Home services lead to job to invoice automation. n8n workflow, demo dashboard, and production backend.",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "name": "home-services-automation",
+  "private": true,
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node engine.test.js && node --test test/production.test.js test/grill.test.js",
+    "test:api": "node --test test/production.test.js",
+    "test:engine": "node engine.test.js"
+  },
+  "version": "1.0.0"
+}

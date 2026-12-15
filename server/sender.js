@@ -9,6 +9,7 @@ function makeSender(cfg, log) {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + cfg.resendApiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ from: cfg.emailFrom, to: [to], subject: 'Home Services update: ' + kind, text: body }),
+        signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) throw new Error('Resend HTTP ' + res.status);
       return true;

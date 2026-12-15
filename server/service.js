@@ -80,10 +80,15 @@ class Service {
   }
 
   submitLead(lead, key, actor) {
+    if (!lead || typeof lead !== 'object' || Array.isArray(lead)) throw err(422, 'Lead must be a JSON object.');
     const errors = validateLead(lead, key);
-    ['customer', 'email', 'phone', 'address', 'description'].forEach(f => {
-      if (lead && String(lead[f] || '').length > 2000) errors.push(f + ' is too long.');
+    if (String(key || '').length > 128) errors.push('Idempotency-Key is too long (max 128 chars).');
+    ['customer', 'email', 'phone', 'address', 'description', 'zone', 'preferredWindow', 'service'].forEach(f => {
+      if (lead[f] != null && typeof lead[f] !== 'string') errors.push(f + ' must be a string.');
+      else if (String(lead[f] || '').length > 2000) errors.push(f + ' is too long.');
     });
+    const digits = String(lead.phone || '').replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) errors.push('a valid phone is required (10-15 digits).');
     if (errors.length) { const e = err(422, errors.join(' ')); e.errors = errors; throw e; }
     const payloadHash = sha256(canonicalLead(lead));
     return tx(this.db, () => {
@@ -102,9 +107,9 @@ class Service {
         this.audit('duplicate', `Open job ${open.id} already exists for this phone/address/service.`, open.id, actor);
         return { duplicate: true, statusCode: 200, job: this.jobView(open) };
       }
-      const tech = pickTechnician(this.techsWithLoad(), cls.service, lead.zone || 'central');
+      const tech = pickTechnician(this.techsWithLoad().filter(t => t.activeJobs < (this.cfg.maxOpenJobsPerTech || 10)), cls.service, lead.zone || 'central');
       const estimate = priceJob(cls.service, 1, [], 0, this.cfg.taxRate);
-      const id = 'JOB-' + sha256(key).slice(0, 8).toUpperCase();
+      const id = 'JOB-' + sha256(key).slice(0, 12).toUpperCase();
       const at = nowIso();
       this.db.prepare(`INSERT INTO jobs(id,idempotency_key,payload_hash,customer,email,phone,phone_norm,
         address,address_norm,zone,description,service,urgency,score,sla_hours,preferred_window,
@@ -153,16 +158,21 @@ class Service {
       if (row.status !== 'COMPLETED')
         throw err(409, `Invoice blocked: job must be COMPLETED first (now ${row.status}).`);
       const discountPct = Number(work.discountPct || 0);
-      if (!(discountPct >= 0 && discountPct <= 50)) throw err(422, 'discountPct must be 0-50.');
+      if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) throw err(422, 'discountPct must be 0-50.');
       const laborHours = work.laborHours != null ? Number(work.laborHours) : 1;
-      if (!(laborHours >= 0 && laborHours <= 100)) throw err(422, 'laborHours must be 0-100.');
+      if (!Number.isFinite(laborHours) || laborHours < 0 || laborHours > 100) throw err(422, 'laborHours must be 0-100.');
+      if (work.parts != null && !Array.isArray(work.parts)) throw err(422, 'parts must be an array.');
+      if ((work.parts || []).length > 100) throw err(422, 'parts is limited to 100 items.');
       (work.parts || []).forEach((p, i) => {
-        if (!String(p.name || '').trim() || !(Number(p.qty) > 0) || !(Number(p.unitPrice) >= 0))
+        if (!p || typeof p !== 'object' || typeof p.name !== 'string' || !p.name.trim() || p.name.length > 200
+            || !Number.isFinite(Number(p.qty)) || Number(p.qty) <= 0 || Number(p.qty) > 10000
+            || !Number.isFinite(Number(p.unitPrice)) || Number(p.unitPrice) < 0 || Number(p.unitPrice) > 1e6)
           throw err(422, `parts[${i}] is invalid.`);
       });
       const totals = priceJob(row.service, laborHours, work.parts || [], discountPct, this.cfg.taxRate);
+      if (!Number.isFinite(totals.total) || totals.total < 0) throw err(422, 'Invoice total is not a valid amount.');
       const needsApproval = totals.total >= this.cfg.approvalThreshold || discountPct > 15;
-      const number = 'INV-' + sha256(row.idempotency_key).slice(0, 8).toUpperCase();
+      const number = 'INV-' + sha256(row.idempotency_key).slice(0, 12).toUpperCase();
       this.db.prepare(`INSERT INTO invoices(number,job_id,customer,email,service,labor_hours,parts_json,
         discount_pct,totals_json,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
         number, jobId, row.customer, row.email, row.service, laborHours,
@@ -195,6 +205,9 @@ class Service {
     return tx(this.db, () => {
       const row = this.getJobRow(jobId);
       if (!row) throw err(404, 'Job not found: ' + jobId);
+      const inv = this.db.prepare('SELECT status FROM invoices WHERE job_id=?').get(jobId);
+      if (inv && inv.status === 'PENDING_APPROVAL')
+        throw err(409, 'Invoice is pending human approval and cannot be marked paid yet.');
       this.transition(row, 'PAID', actor);
       this.db.prepare("UPDATE invoices SET status='PAID' WHERE job_id=?").run(jobId);
       this.queueNotification(row, 'review-request',
@@ -207,28 +220,37 @@ class Service {
      one bad address never blocks the batch, exponential backoff with
      jitter, then DLQ. Safe to run on an interval; rows are the queue. */
   async flushOutbox(limit) {
+    // Reclaim claims abandoned by a crashed worker, then atomically claim
+    // each row so overlapping flushes (interval + manual, or two processes)
+    // can never send the same notification twice.
+    this.db.prepare("UPDATE notifications SET status='QUEUED', claimed_at=NULL WHERE status='SENDING' AND claimed_at<?")
+      .run(Date.now() - 5 * 60 * 1000);
     const due = this.db.prepare(`SELECT * FROM notifications
       WHERE status='QUEUED' AND next_attempt_at<=? ORDER BY created_at LIMIT ?`)
       .all(Date.now(), limit || this.cfg.batchSize);
     const results = [];
     for (const n of due) {
+      const claim = this.db.prepare(
+        "UPDATE notifications SET status='SENDING', claimed_at=? WHERE id=? AND status='QUEUED'")
+        .run(Date.now(), n.id);
+      if (!claim.changes) continue; // another flusher owns it
       const attempt = n.attempts + 1;
       let ok = false, error = null;
       try { ok = (await this.sender({ to: n.recipient, kind: n.kind, body: n.body, jobId: n.job_id })) !== false; }
       catch (e) { error = e.message; }
       if (ok) {
-        this.db.prepare("UPDATE notifications SET status='SENT', attempts=?, sent_at=?, last_error=NULL WHERE id=?")
+        this.db.prepare("UPDATE notifications SET status='SENT', claimed_at=NULL, attempts=?, sent_at=?, last_error=NULL WHERE id=?")
           .run(attempt, nowIso(), n.id);
         this.audit('sent', `${n.kind} for ${n.job_id} delivered on attempt ${attempt}.`, n.job_id);
         results.push({ id: n.id, delivered: true });
       } else if (attempt >= this.cfg.maxRetries) {
-        this.db.prepare("UPDATE notifications SET status='FAILED_DLQ', attempts=?, last_error=? WHERE id=?")
+        this.db.prepare("UPDATE notifications SET status='FAILED_DLQ', claimed_at=NULL, attempts=?, last_error=? WHERE id=?")
           .run(attempt, error || 'provider error', n.id);
         this.audit('dlq', `${n.kind} for ${n.job_id} parked in DLQ after ${attempt} attempts.`, n.job_id);
         results.push({ id: n.id, delivered: false, dlq: true });
       } else {
         const delay = backoffDelayMs(attempt, 500, 8000, n.id);
-        this.db.prepare('UPDATE notifications SET attempts=?, next_attempt_at=?, last_error=? WHERE id=?')
+        this.db.prepare("UPDATE notifications SET status='QUEUED', claimed_at=NULL, attempts=?, next_attempt_at=?, last_error=? WHERE id=?")
           .run(attempt, Date.now() + delay, error || 'provider error', n.id);
         this.audit('retry', `${n.kind} for ${n.job_id} failed (attempt ${attempt}). Backoff ${delay} ms.`, n.job_id);
         results.push({ id: n.id, delivered: false, retryInMs: delay });
@@ -238,7 +260,7 @@ class Service {
   }
   replayDlq(actor) {
     const info = this.db.prepare(
-      "UPDATE notifications SET status='QUEUED', attempts=0, next_attempt_at=0 WHERE status='FAILED_DLQ'").run();
+      "UPDATE notifications SET status='QUEUED', attempts=0, next_attempt_at=0, claimed_at=NULL WHERE status='FAILED_DLQ'").run();
     this.audit('replay', `Replayed ${info.changes} DLQ notification(s).`, null, actor);
     return info.changes;
   }

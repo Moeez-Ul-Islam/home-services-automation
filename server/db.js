@@ -47,7 +47,9 @@ CREATE INDEX IF NOT EXISTS idx_notif_due ON notifications(status, next_attempt_a
 CREATE TABLE IF NOT EXISTS audit_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, message TEXT NOT NULL,
   job_id TEXT, actor TEXT, at TEXT NOT NULL);
-`];
+`,
+`ALTER TABLE notifications ADD COLUMN claimed_at INTEGER;`,
+];
 
 const SEED_TECHS = [
   ['tech-ali', 'Ali Raza', ['plumbing', 'handyman'], 'north', 4.9],

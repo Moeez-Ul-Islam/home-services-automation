@@ -69,6 +69,7 @@ const engine=new HomeServicesEngine.Engine({sender:(n,a)=>{
   return true;
 }});
 const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function render(){
   $('mJobs').textContent=engine.jobs.length;
   $('mDup').textContent=engine.stats.duplicatesBlocked;
@@ -87,8 +88,8 @@ function render(){
     else if(j.status==='INVOICED') actions='<button class="small" onclick="pay(\''+j.id+'\')">Mark paid</button>';
     return '<div class="job"><div class="jobtop"><b>'+j.id+' · '+HomeServicesEngine.CATALOG[j.service].label+'</b>'+
       '<span><span class="pill '+j.urgency+'">'+j.urgency+'</span> <span class="pill '+(j.status==='PAID'?'paid':'')+'">'+j.status+'</span></span></div>'+
-      '<div class="meta">'+j.customer+' · '+j.address+' ('+j.zone+')<br>'+j.description+'<br>'+
-      'Technician: <b>'+(j.technician?j.technician.name:'unassigned')+'</b> · Window: '+j.preferredWindow+' · SLA '+j.slaHours+'h · Lead score '+j.score+'<br>'+
+      '<div class="meta">'+esc(j.customer)+' · '+esc(j.address)+' ('+esc(j.zone)+')<br>'+esc(j.description)+'<br>'+
+      'Technician: <b>'+(j.technician?esc(j.technician.name):'unassigned')+'</b> · Window: '+esc(j.preferredWindow)+' · SLA '+j.slaHours+'h · Lead score '+j.score+'<br>'+
       'Estimate: $'+j.estimate.total.toFixed(2)+(inv?' · Invoice <b>'+inv.number+'</b> $'+inv.totals.total.toFixed(2)+' ('+inv.status+')':'')+
       '</div><div class="row">'+actions+'</div></div>';
   }).join('');

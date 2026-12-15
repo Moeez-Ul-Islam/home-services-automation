@@ -22,6 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { hashPassword, verifyPassword, signToken, verifyToken, safeEqual } = require('./auth');
 const { err } = require('./service');
+const DUMMY_HASH = hashPassword('dummy-password-for-timing');
 
 function createApp({ db, cfg, service, log }) {
   log = log || ((level, msg, meta) => console.log(JSON.stringify({ level, msg, ...meta, at: new Date().toISOString() })));
@@ -39,6 +40,10 @@ function createApp({ db, cfg, service, log }) {
     const b = buckets.get(key) || { count: 0, reset: now + windowMs };
     if (now > b.reset) { b.count = 0; b.reset = now + windowMs; }
     b.count++; buckets.set(key, b);
+    if (buckets.size > 10000) { // bound memory under IP-spoof floods
+      for (const [k, v] of buckets) if (now > v.reset) buckets.delete(k);
+      if (buckets.size > 20000) buckets.clear();
+    }
     return b.count <= limit;
   }
 
@@ -96,7 +101,7 @@ function createApp({ db, cfg, service, log }) {
       if (!rateLimit('ip:' + ip, 300, 60000)) throw err(429, 'Too many requests.');
 
       if (req.method === 'GET' && p === '/health')
-        return sendJson(res, 200, { ok: true, deliveryMode: cfg.deliveryMode, ...service.stats() });
+        return sendJson(res, 200, { ok: true, deliveryMode: cfg.deliveryMode });
       if (req.method === 'GET' && p === '/ready') {
         db.prepare('SELECT 1').get();
         return sendJson(res, 200, { ready: true });
@@ -121,8 +126,12 @@ function createApp({ db, cfg, service, log }) {
       if (req.method === 'POST' && p === '/api/auth/login') {
         if (!rateLimit('login:' + ip, 10, 60000)) throw err(429, 'Too many login attempts.');
         const body = await readBody(req);
-        const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(body.email || '').toLowerCase());
-        if (!user || !verifyPassword(body.password || '', user.password_hash))
+        if (String(body.password || '').length > 128) throw err(422, 'Password is too long.');
+        const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(body.email || '').toLowerCase().slice(0, 254));
+        // Verify against a dummy hash when the user does not exist so login
+        // timing does not reveal which emails have accounts.
+        const hash = user ? user.password_hash : DUMMY_HASH;
+        if (!verifyPassword(body.password || '', hash) || !user)
           throw err(401, 'Invalid email or password.');
         return sendJson(res, 200, { token: signToken(cfg.sessionSecret, user),
           user: { email: user.email, role: user.role, technicianId: user.technician_id } });
@@ -155,7 +164,7 @@ function createApp({ db, cfg, service, log }) {
         return sendJson(res, 201, { email, role: body.role });
       }
       if (req.method === 'GET' && p === '/api/jobs') {
-        requireRole(user, ['admin', 'dispatcher', 'technician', 'viewer']);
+        requireRole(user, ['admin', 'dispatcher', 'technician']);
         const rows = user.role === 'technician'
           ? db.prepare('SELECT * FROM jobs WHERE technician_id=? ORDER BY created_at DESC LIMIT 200').all(user.technicianId)
           : db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200').all();
@@ -163,10 +172,10 @@ function createApp({ db, cfg, service, log }) {
       }
       const jobMatch = /^\/api\/jobs\/([^/]+)(\/(advance|complete-invoice|approve-invoice|mark-paid))?$/.exec(p);
       if (jobMatch) {
-        const jobId = decodeURIComponent(jobMatch[1]);
+        let jobId; try { jobId = decodeURIComponent(jobMatch[1]); } catch (_) { throw err(404, 'Job not found.'); }
         const action = jobMatch[3];
         if (req.method === 'GET' && !action) {
-          requireRole(user, ['admin', 'dispatcher', 'technician', 'viewer']);
+          requireRole(user, ['admin', 'dispatcher', 'technician']);
           const row = service.getJobRow(jobId);
           if (!row) throw err(404, 'Job not found.');
           assertJobAccess(user, row);
@@ -205,7 +214,7 @@ function createApp({ db, cfg, service, log }) {
         return sendJson(res, 200, service.stats());
       }
       if (req.method === 'GET' && p === '/api/audit') {
-        requireRole(user, ['admin', 'dispatcher', 'viewer']);
+        requireRole(user, ['admin', 'dispatcher']);
         return sendJson(res, 200, { events: db.prepare(
           'SELECT type,message,job_id AS jobId,actor,at FROM audit_events ORDER BY id DESC LIMIT 200').all() });
       }
@@ -217,6 +226,7 @@ function createApp({ db, cfg, service, log }) {
         ...(e.errors ? { errors: e.errors } : {}), requestId });
     }
   });
+  server.headersTimeout = 15000; server.requestTimeout = 30000;
   return server;
 }
 module.exports = { createApp };

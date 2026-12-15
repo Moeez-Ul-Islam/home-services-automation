@@ -36,7 +36,12 @@ function verifyToken(secret, token, db) {
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   let payload; try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString()); } catch (_) { return null; }
   if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
-  if (db && db.prepare('SELECT jti FROM revoked_tokens WHERE jti=?').get(payload.jti)) return null;
+  if (db) {
+    if (db.prepare('SELECT jti FROM revoked_tokens WHERE jti=?').get(payload.jti)) return null;
+    const u = db.prepare('SELECT id,email,role,technician_id FROM users WHERE id=?').get(payload.sub);
+    if (!u) return null; // deleted user: token dies with the account
+    payload.email = u.email; payload.role = u.role; payload.technicianId = u.technician_id || null;
+  }
   return payload;
 }
 function safeEqual(a, b) {
