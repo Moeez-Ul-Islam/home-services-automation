@@ -186,7 +186,7 @@
 
 <dialog id="loginDialog" class="dialog">
   <form id="loginForm" method="dialog" class="form dialog-form">
-    <button class="close" type="button" onclick="document.querySelector('#loginDialog').close()" aria-label="Close">×</button>
+    <button id="loginClose" class="close" type="button" aria-label="Close">×</button>
     <span class="dialog-icon" aria-hidden="true">F</span>
     <p class="eyebrow">Staff only</p><h2>Operations login</h2>
     <p class="dialog-copy">Access the live job dashboard, dispatch queue and invoice controls.</p>
@@ -200,6 +200,6 @@
 <dialog id="jobDialog" class="dialog wide-dialog"><div id="jobDetail"></div></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/engine.js?v=4" defer></script>
-<script src="/app.js?v=4" defer></script>
+<script src="/app.js?v=5" defer></script>
 </body>
 </html>

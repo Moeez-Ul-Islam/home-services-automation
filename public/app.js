@@ -171,6 +171,18 @@ $('#bookingForm').addEventListener('submit', async event => {
 });
 
 $('#staffBtn').addEventListener('click', () => user ? $('#dashboard').scrollIntoView({behavior:'smooth'}) : $('#loginDialog').showModal());
+// CSP is script-src 'self', so inline onclick handlers never run.
+// Close buttons are wired here instead, plus backdrop click to dismiss.
+$('#loginClose').addEventListener('click', () => $('#loginDialog').close());
+document.addEventListener('click', event => {
+  const btn = event.target.closest('[data-close-dialog]');
+  if (btn) btn.closest('dialog')?.close();
+});
+for (const dialog of [$('#loginDialog'), $('#jobDialog')]) {
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
 $('#loginForm').addEventListener('submit', async event => {
   event.preventDefault();
   const btn = $('#loginSubmit');
@@ -278,7 +290,7 @@ async function action(path, body, message, button) {
 function showJob(id, invoiceMode=false) {
   const job = jobs.find(j => j.id === id); if (!job) return;
   $('#jobDetail').innerHTML = `<div class="detail">
-    <button class="close" onclick="document.querySelector('#jobDialog').close()" aria-label="Close">×</button>
+    <button class="close" type="button" data-close-dialog aria-label="Close">×</button>
     <p class="eyebrow">${esc(job.id)}</p><h2>${esc(job.customer)}</h2>
     <span class="badge ${statusClass(job.status)}">${esc(titleCase(job.status))}</span>
     <div class="detail-grid">

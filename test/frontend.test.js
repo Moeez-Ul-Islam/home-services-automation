@@ -91,6 +91,17 @@ test('first paint needs no API: seeded services match the catalog', async () => 
   const css = await fetch(base + '/app.css?v=3');
   assert.match(css.headers.get('cache-control'), /immutable/);
 });
+test('no inline event handlers: CSP script-src self would block them', async () => {
+  const home = await (await fetch(base + '/')).text();
+  const appJs = await (await fetch(base + '/app.js')).text();
+  // Inline onclick= attributes are dead under script-src 'self'; this is
+  // what broke the staff login and job dialog close buttons.
+  assert.doesNotMatch(home, /\son\w+\s*=/i);
+  assert.doesNotMatch(appJs, /onclick\s*=\s*"/);
+  assert.match(home, /id="loginClose"/);
+  assert.match(appJs, /\$\('#loginClose'\)\.addEventListener\('click'/);
+  assert.match(appJs, /data-close-dialog/);
+});
 test('vercel serves engine.js from CDN, not the serverless function', () => {
   const v = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8'));
   assert.match(v.buildCommand, /cp engine\.js public\/engine\.js/);
